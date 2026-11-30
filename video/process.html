@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>작업 과정 영상</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #05070a; }
+  canvas#c { display: block; width: 100vw; height: 56.25vw; max-height: 100vh; max-width: 177.78vh; margin: 0 auto; }
+</style>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script type="module">
+// Part 1 of the video: the modelling and analysis-setup steps, drawn as a pure function of time into a 1920 x 1080 canvas.
+// Serve the project folder (node tools/serve.js 5174) and open /video/process.html; __proc.draw(t) shows any moment,
+// __proc.record() posts every frame to the server's /__shot endpoint as p1_00000.jpg ...
+import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.170.0/three.module.min.js';
+
+const W = 1920, H = 1080, FPS = 30, DUR = 67;
+const c = document.getElementById('c'), g = c.getContext('2d');
+const FONT = '"Malgun Gothic", "Segoe UI", sans-serif';
+const INK = '#e8edf1', MUTED = '#93a1ac', DIM = '#5d6a75', LINE = '#26313a', ACCENT = '#ffa24a', WIND = '#62c6ff', OK = '#7fd4a0';
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const smooth = (a, b, v) => { const x = clamp((v - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const lerp = (a, b, k) => a + (b - a) * k;
+
+function text(s, x, y, o = {}) {
+  g.save();
+  g.globalAlpha *= o.alpha === undefined ? 1 : o.alpha;
+  g.font = (o.weight || 400) + ' ' + (o.size || 28) + 'px ' + FONT;
+  g.fillStyle = o.color || INK; g.textAlign = o.align || 'left'; g.textBaseline = o.base || 'alphabetic';
+  g.fillText(s, x, y);
+  g.restore();
+}
+function rrect(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+
+// ── assets ─────────────────────────────────────────────────────────────────
+const img = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(src)); i.src = src; });
+async function loadStl(url) {
+  const t = await (await fetch(url)).text();
+  const nums = []; const re = /vertex\s+(\S+)\s+(\S+)\s+(\S+)/g; let m;
+  while ((m = re.exec(t))) nums.push(+m[1], +m[3], -m[2]);              // CAD (x, y, z) -> view (x, z, -y): nose up
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(nums, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const A = {};
+const gl = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+gl.setPixelRatio(1); gl.setSize(W, H, false); gl.setClearColor(0x000000, 0);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xdfe8f0, 0x2a3138, 1.35));
+const sun = new THREE.DirectionalLight(0xffffff, 2.3); sun.position.set(70, 90, 110); scene.add(sun);
+const cam = new THREE.PerspectiveCamera(28, 1, 1, 2000);
+const solid = new THREE.MeshStandardMaterial({ color: 0xc5ccd2, metalness: 0.25, roughness: 0.55, flatShading: true, side: THREE.DoubleSide });
+const dark = new THREE.MeshBasicMaterial({ color: 0x141a20, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+const wire = new THREE.MeshBasicMaterial({ color: 0x8fb4cc, wireframe: true, transparent: true, opacity: 0.75 });
+const wireFine = new THREE.MeshBasicMaterial({ color: 0x8fb4cc, wireframe: true, transparent: true, opacity: 0.45 });
+const groups = {};
+
+async function init() {
+  const [belly, katch, mesh, box, shot, cfd, fSpeed, fCp] = await Promise.all([
+    loadStl('../cad/out/starship_bellyflop.stl'), loadStl('../cad/out/starship_catch.stl'),
+    fetch('assets/mesh_preview.json').then((r) => r.json()),
+    img('assets/fc_cfd_box.png'), img('assets/fc_ship_bellyflop_iso.png'),
+    fetch('assets/cfd_summary.json').then((r) => r.json()), img('assets/flow_speed.png'), img('assets/flow_cp.png'),
+  ]);
+  A.mesh = mesh; A.box = box; A.shot = shot; A.cfd = cfd; A.fSpeed = fSpeed; A.fCp = fCp;
+  A.segs = new Float32Array(mesh.segments);
+
+  const pair = new THREE.Group();
+  const a = new THREE.Mesh(belly, solid); a.position.x = -19;
+  const b = new THREE.Mesh(katch, solid); b.position.x = 19;
+  pair.add(a, b); groups.pair = pair; groups.a = a; groups.b = b;
+
+  const tri = new THREE.Group();
+  tri.add(new THREE.Mesh(katch, dark), new THREE.Mesh(katch, wire)); groups.tri = tri;
+
+  const sp = new Float32Array(mesh.ship.length);
+  for (let i = 0; i < sp.length; i += 3) { sp[i] = mesh.ship[i]; sp[i + 1] = mesh.ship[i + 2]; sp[i + 2] = -mesh.ship[i + 1]; }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  const surf = new THREE.Group();
+  surf.add(new THREE.Mesh(sg, dark), new THREE.Mesh(sg, wireFine)); groups.surf = surf;
+
+  for (const k of ['pair', 'tri', 'surf']) { groups[k].visible = false; scene.add(groups[k]); }
+}
+
+// Draw one of the 3D groups into the rectangle (x, y, w, h) of the 2D canvas.
+function draw3d(name, x, y, w, h, o) {
+  for (const k of ['pair', 'tri', 'surf']) groups[k].visible = k === name;
+  cam.fov = o.fov || 28; cam.aspect = w / h; cam.updateProjectionMatrix();
+  const d = o.dist, yaw = o.yaw || 0.6, pitch = o.pitch === undefined ? 0.16 : o.pitch;
+  cam.position.set(d * Math.sin(yaw) * Math.cos(pitch), d * Math.sin(pitch), d * Math.cos(yaw) * Math.cos(pitch));
+  cam.lookAt(0, 0, 0);
+  gl.setViewport(0, 0, W, H); gl.setScissorTest(false); gl.clear();
+  gl.setViewport(x, H - y - h, w, h);
+  gl.render(scene, cam);
+  g.save(); g.globalAlpha *= o.alpha === undefined ? 1 : o.alpha;
+  g.drawImage(gl.domElement, x, y, w, h, x, y, w, h);
+  g.restore();
+}
+
+// ── chrome shared by the steps ─────────────────────────────────────────────
+const STEPS = ['형상 생성', 'STEP · STL', 'Gmsh 메시', 'CfdOF 해석 설정', 'OpenFOAM 해석', '3D 시네마틱'];
+function pipeline(active, alpha) {
+  g.save(); g.globalAlpha *= alpha;
+  const x0 = 80, x1 = W - 80, y = 1022, n = STEPS.length;
+  g.strokeStyle = LINE; g.lineWidth = 2; g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+  for (let i = 0; i < n; i++) {
+    const x = lerp(x0, x1, i / (n - 1)), on = i === active, done = i < active;
+    g.beginPath(); g.arc(x, y, on ? 9 : 6, 0, Math.PI * 2);
+    g.fillStyle = on ? ACCENT : done ? '#7d8a95' : '#0b0e11'; g.fill();
+    g.strokeStyle = on ? ACCENT : '#55626d'; g.lineWidth = 2; g.stroke();
+    text(STEPS[i], x, y + 36, { size: 20, color: on ? INK : DIM, weight: on ? 700 : 400, align: i === 0 ? 'left' : i === n - 1 ? 'right' : 'center' });
+  }
+  g.restore();
+}
+function heading(no, title, sub, k) {
+  text(String(no), 80, 112, { size: 64, weight: 700, color: ACCENT, alpha: k });
+  text(title, 136, 106, { size: 46, weight: 700, alpha: k });
+  if (sub) text(sub, 138, 146, { size: 22, color: MUTED, alpha: k });
+}
+// Rows that come in one after another; `at` is the local time of the first row.
+function rows(list, x, y, lt, at, o = {}) {
+  const dy = o.dy || 50;
+  list.forEach((r, i) => {
+    const k = smooth(at + i * (o.step || 0.35), at + i * (o.step || 0.35) + 0.5, lt);
+    if (k <= 0) return;
+    const yy = y + i * dy + (1 - k) * 10;
+    if (Array.isArray(r)) {
+      text(r[0], x, yy, { size: o.size || 24, color: MUTED, alpha: k });
+      text(r[1], x + (o.col || 230), yy, { size: o.size || 24, weight: 600, alpha: k, color: r[2] || INK });
+    } else {
+      g.save(); g.globalAlpha *= k; g.fillStyle = ACCENT; g.fillRect(x, yy - 11, 6, 6); g.restore();
+      text(r, x + 20, yy, { size: o.size || 25, alpha: k });
+    }
+  });
+}
+
+// ── scenes ─────────────────────────────────────────────────────────────────
+function sTitle(lt, k) {
+  text('스타십 벨리플롭 → 타워 포획', W / 2, 400, { size: 84, weight: 700, align: 'center', alpha: k * smooth(0.1, 0.9, lt) });
+  text('형상 모델링에서 유동 해석, 3D 연출까지의 작업 과정', W / 2, 470, { size: 34, color: MUTED, align: 'center', alpha: k * smooth(0.5, 1.3, lt) });
+  const names = ['FreeCAD 형상', 'STEP · STL', 'Gmsh 메시', 'CfdOF 해석 설정', 'OpenFOAM 해석', '3D 시네마틱'];
+  const cw = 272, gap = 24, x0 = (W - (names.length * cw + (names.length - 1) * gap)) / 2;
+  names.forEach((n, i) => {
+    const a = k * smooth(1.2 + i * 0.35, 1.7 + i * 0.35, lt);
+    if (a <= 0) return;
+    g.save(); g.globalAlpha *= a;
+    const x = x0 + i * (cw + gap);
+    rrect(x, 590, cw, 78, 12); g.fillStyle = '#121820'; g.fill(); g.strokeStyle = i === names.length - 1 ? ACCENT : '#33404b'; g.lineWidth = 2; g.stroke();
+    text(n, x + cw / 2, 638, { size: 24, weight: 600, align: 'center' });
+    if (i < names.length - 1) text('›', x + cw + gap / 2, 641, { size: 34, color: DIM, align: 'center' });
+    g.restore();
+  });
+  text('치수는 공개 제원(길이 52.1 m · 지름 9 m · 날개폭 17 m)에 맞췄고, 외형은 단순화했습니다.', W / 2, 760,
+    { size: 22, color: DIM, align: 'center', alpha: k * smooth(3.0, 3.8, lt) });
+}
+
+function sShape(lt, k) {
+  heading(1, '형상 생성', 'FreeCAD Python 스크립트 · cad/starship_freecad.py', k);
+  groups.a.rotation.y = lt * 0.42; groups.b.rotation.y = lt * 0.42;
+  draw3d('pair', 60, 170, 1120, 760, { dist: 130, yaw: 0.0, pitch: 0.14, alpha: k * smooth(0, 0.8, lt) });
+  text('벨리플롭 자세', 398, 930, { size: 26, weight: 700, align: 'center', alpha: k });
+  text('플랩 접힘 17° / 24°', 398, 964, { size: 21, color: MUTED, align: 'center', alpha: k });
+  text('포획 자세', 842, 930, { size: 26, weight: 700, align: 'center', alpha: k });
+  text('플랩 접힘 57° / 76°', 842, 964, { size: 21, color: MUTED, align: 'center', alpha: k });
+  g.save(); g.globalAlpha *= k;
+  rows(['동체: 원통 + 17 m 오자이브 기수 (회전체)', '플랩 4장: 힌지 축을 기준으로 접힘각 적용', '동체와 플랩을 단일 솔리드로 결합', '엔진 · 포획 핀은 뺀 단순 외형'], 1240, 250, lt, 0.8);
+  rows([['길이', '52.1 m'], ['동체 지름', '9.0 m'], ['날개폭', '17.0 m (플랩을 편 기준)'], ['체적', '약 2,897 m³']], 1240, 520, lt, 2.6, { col: 170, size: 26 });
+  const a = smooth(4.4, 5.2, lt);
+  if (a > 0) {
+    g.globalAlpha *= a;
+    rrect(1240, 720, 250, 232, 10); g.fillStyle = '#e9edf0'; g.fill();
+    g.drawImage(A.shot, 150, 180, 900, 1180, 1275, 724, 172, 225);
+    text('FreeCAD 화면', 1510, 760, { size: 22, weight: 600 });
+    text('STEP을 다시 읽어', 1510, 800, { size: 21, color: MUTED });
+    text('유효한 단일 솔리드임을 확인', 1510, 830, { size: 21, color: MUTED });
+  }
+  g.restore();
+}
+
+function sExport(lt, k) {
+  heading(2, 'STEP · STL 내보내기', 'STEP은 mm 단위 정확 형상, STL은 m 단위 삼각형 곡면', k);
+  groups.tri.rotation.y = 0.5 + lt * 0.38;
+  draw3d('tri', 60, 170, 900, 780, { dist: 118, yaw: 0, pitch: 0.12, alpha: k * smooth(0, 0.7, lt) });
+  text('STL 삼각형 (포획 자세)', 510, 962, { size: 22, color: MUTED, align: 'center', alpha: k });
+  g.save(); g.globalAlpha *= k;
+  const x = 1020, y = 300, a = smooth(0.5, 1.1, lt);
+  g.globalAlpha *= a;
+  text('벨리플롭', x + 330, y, { size: 24, color: MUTED, weight: 600 });
+  text('포획', x + 560, y, { size: 24, color: MUTED, weight: 600 });
+  g.strokeStyle = LINE; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y + 18); g.lineTo(x + 780, y + 18); g.stroke();
+  const tab = [['STEP 솔리드', '유효 · 1개', '유효 · 1개'], ['길이', '52.100 m', '52.100 m'], ['체적', '2,897.5 m³', '2,896.1 m³'],
+    ['플랩 끝 사이 폭', '16.46 m', '12.85 m'], ['STL 삼각형', '4,944', '5,690'], ['STL 체적', '2,891.9 m³', '2,890.7 m³']];
+  tab.forEach((r, i) => {
+    const kk = smooth(1.0 + i * 0.3, 1.5 + i * 0.3, lt); if (kk <= 0) return;
+    const yy = y + 66 + i * 54;
+    text(r[0], x, yy, { size: 25, color: MUTED, alpha: kk });
+    text(r[1], x + 330, yy, { size: 25, weight: 600, alpha: kk });
+    text(r[2], x + 560, yy, { size: 25, weight: 600, alpha: kk });
+  });
+  const kk = smooth(3.4, 4.0, lt);
+  text('✓ 닫힌 곡면   ✓ 비다양체 0   ✓ 자기 교차 0', x, y + 440, { size: 26, color: OK, weight: 600, alpha: kk });
+  g.restore();
+}
+
+function sMesh(lt, k) {
+  heading(3, 'Gmsh 메시', '벨리플롭 자세 · 공기 상자에서 기체를 뺀 체적을 사면체로 분할', k);
+  const R = { x: 80, y: 180, w: 1180, h: 780 };
+  const z = smooth(4.2, 8.2, lt);
+  const cx = lerp(-35, -9, z), hw = Math.exp(lerp(Math.log(151), Math.log(47), z)), s = R.w / (2 * hw);
+  const sx = (X) => R.x + R.w / 2 + (X - cx) * s, sy = (Z) => R.y + R.h / 2 - Z * s;
+  g.save(); g.globalAlpha *= k;
+  rrect(R.x, R.y, R.w, R.h, 10); g.fillStyle = '#0d1217'; g.fill();
+  g.save(); rrect(R.x, R.y, R.w, R.h, 10); g.clip();
+  // the mesh comes in as a wipe from the inlet side
+  const wipe = smooth(0.2, 3.2, lt);
+  g.save(); g.beginPath(); g.rect(lerp(sx(92), sx(-162), wipe), R.y, 1e5, R.h); g.clip();
+  g.strokeStyle = 'rgba(150, 185, 208, ' + lerp(0.5, 0.62, z).toFixed(3) + ')'; g.lineWidth = lerp(0.7, 1.1, z);
+  const q = A.segs; g.beginPath();
+  for (let i = 0; i < q.length; i += 4) { g.moveTo(sx(q[i]), sy(q[i + 1])); g.lineTo(sx(q[i + 2]), sy(q[i + 3])); }
+  g.stroke();
+  g.restore();
+  // labels fixed to the model
+  const far = 1 - smooth(4.6, 6.0, lt), far2 = far * smooth(3.0, 3.8, lt);
+  if (far2 > 0) {
+    g.save(); g.globalAlpha *= far2;
+    g.strokeStyle = WIND; g.fillStyle = WIND; g.lineWidth = 3;
+    for (const Z of [-70, -35, 0, 35, 70]) {
+      const x0 = sx(86), x1 = sx(62), yy = sy(Z);
+      g.beginPath(); g.moveTo(x0, yy); g.lineTo(x1, yy); g.stroke();
+      g.beginPath(); g.moveTo(x1 - 12, yy); g.lineTo(x1 + 3, yy - 8); g.lineTo(x1 + 3, yy + 8); g.fill();
+    }
+    text('inlet', sx(88), sy(88), { size: 24, weight: 700, color: WIND, align: 'right' });
+    text('71 m/s', sx(88), sy(88) + 30, { size: 22, color: WIND, align: 'right' });
+    text('outlet', sx(-156), sy(88), { size: 24, weight: 700, color: '#d9a58f' });
+    text('후류 구역 2 m', sx(-88), sy(38), { size: 22, color: INK });
+    text('원거리 12 m', sx(-150), sy(-88), { size: 22, color: INK });
+    g.restore();
+  }
+  const near = smooth(7.6, 8.6, lt);
+  if (near > 0) {
+    const pill = (str, x, y, color, right) => {
+      g.save(); g.globalAlpha *= near; g.font = '600 22px ' + FONT;
+      const w = g.measureText(str).width + 24;
+      rrect(right ? x - w : x, y - 27, w, 38, 8); g.fillStyle = 'rgba(9, 12, 16, 0.9)'; g.fill();
+      text(str, right ? x - 12 : x + 12, y, { size: 22, weight: 600, color, align: right ? 'right' : 'left' });
+      g.restore();
+    };
+    pill('← 배 (바람을 받는 면)', sx(7), sy(-3), WIND, false);
+    pill('표면 격자 0.35 m', sx(-8), sy(-18), INK, true);
+  }
+  g.restore();
+  const tag = (s, x, right) => {
+    g.font = '400 22px ' + FONT; const w = g.measureText(s).width + 28;
+    rrect(right ? x - w : x, R.y + 12, w, 38, 8); g.fillStyle = 'rgba(9, 12, 16, 0.86)'; g.fill();
+    text(s, right ? x - 14 : x + 14, R.y + 39, { size: 22, color: INK, align: right ? 'right' : 'left' });
+  };
+  tag('Y = 0 단면', R.x + 12, false);
+  tag(z < 0.5 ? '전체 영역  250 m × 200 m' : '기체 주변', R.x + R.w - 12, true);
+  rows([['절점', '118,380'], ['사면체', '683,294'], ['기체 표면 삼각형', '33,032'], ['격자 크기', '0.35 m → 2 m → 12 m'],
+    ['경계 이름', 'inlet · outlet · sides · ship'], ['품질', '0.2 미만 없음']], 1310, 250, lt, 1.0, { col: 220, size: 24, dy: 52 });
+  const a = smooth(8.4, 9.2, lt);
+  if (a > 0) {
+    groups.surf.rotation.y = 1.9 + lt * 0.25;
+    draw3d('surf', 1290, 570, 560, 390, { dist: 112, yaw: 0, pitch: 0.2, fov: 30, alpha: a * k });
+    text('기체 표면 메시', 1310, 590, { size: 22, color: MUTED, alpha: a });
+  }
+  g.restore();
+}
+
+function sCfd(lt, k) {
+  heading(4, 'CfdOF 해석 설정', 'FreeCAD CfdOF 워크벤치 v1.37.4 · OpenFOAM 케이스 작성', k);
+  g.save(); g.globalAlpha *= k * smooth(0, 0.7, lt);
+  rrect(80, 190, 800, 600, 12); g.fillStyle = '#e9edf0'; g.fill();
+  g.drawImage(A.box, 90, 197, 780, 585);
+  text('inlet', 622, 610, { size: 26, weight: 700, color: '#ffffff', align: 'center' });
+  text('outlet', 335, 400, { size: 26, weight: 700, color: '#3a2d2a', align: 'center' });
+  text('기체 (ship)', 502, 522, { size: 22, weight: 700, color: '#7a3d08', align: 'right' });
+  text('FreeCAD 화면: 공기 상자와 경계면', 80, 826, { size: 22, color: MUTED });
+  g.restore();
+  g.save(); g.globalAlpha *= k;
+  rows([['해석', '정상 상태 · 비압축성 · RANS k-ω SST'], ['유체', '공기 1.2 kg/m³ · 동점성 1.5×10⁻⁵ m²/s'], ['inlet', '균일 속도 71 m/s · 난류 강도 1 %'],
+    ['outlet', '정압 0 Pa'], ['sides', '미끄럼 벽'], ['ship', '점착 벽 · 벽 함수'], ['출력', '기체 힘 계수 (기준 면적 468 m²)'], ['계산', '2,000회 반복 · 8코어 병렬']],
+  940, 250, lt, 0.8, { col: 130, size: 25, dy: 56, step: 0.3 });
+  const a = smooth(4.4, 5.2, lt);
+  text('작성된 파일:  0 / constant / system 사전,  Allmesh · Allrun 스크립트', 80, 890, { size: 24, alpha: a });
+  text('CfdOF 기본 3D 알고리즘(HXT)은 이 형상에서 끝나지 않아 Delaunay로 바꿨습니다.', 80, 930, { size: 22, color: MUTED, alpha: smooth(5.4, 6.2, lt) });
+  g.restore();
+}
+
+// Every number in this scene comes from assets/cfd_summary.json (written by cad/cfd_summary.py from the solver output).
+const num = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+function sResult(lt, k) {
+  const R = A.cfd, f = R.fine, c0 = R.coarse;
+  heading(5, 'OpenFOAM 해석 결과', '정상 RANS k-ω SST · 유입 ' + R.uInf + ' m/s · 사면체 ' + num(f.cells, 0) + '개 · ' + f.cores + '코어 ' + num(f.minutes, 0) + '분', k);
+  g.save(); g.globalAlpha *= k;
+  const pic = (im, x, title, note, at) => {
+    const a = smooth(at, at + 0.8, lt); if (a <= 0) return;
+    g.save(); g.globalAlpha *= a;
+    rrect(x, 186, 880, 560, 10); g.fillStyle = '#0d1217'; g.fill();
+    g.drawImage(im, x, 186, 880, 560);
+    text(title, x + 4, 780, { size: 24, weight: 700 });
+    g.font = '700 24px ' + FONT;
+    text(note, x + 4 + g.measureText(title).width + 20, 780, { size: 21, color: MUTED });
+    g.restore();
+  };
+  pic(A.fSpeed, 60, '속력', 'y = 0 단면 · 바람은 오른쪽에서 왼쪽으로', 0.3);
+  pic(A.fCp, 980, '압력 계수', '배 쪽은 정체 압력, 등 쪽은 후류', 1.2);
+  const tile = (x, w, label, value, sub, at, color) => {
+    const a = smooth(at, at + 0.6, lt); if (a <= 0) return;
+    g.save(); g.globalAlpha *= a;
+    rrect(x, 808, w, 140, 12); g.fillStyle = '#121820'; g.fill(); g.strokeStyle = '#27323c'; g.lineWidth = 2; g.stroke();
+    text(label, x + 24, 844, { size: 21, color: MUTED });
+    text(value, x + 24, 898, { size: 46, weight: 700, color: color || INK });
+    text(sub, x + 24, 932, { size: 20, color: MUTED });
+    g.restore();
+  };
+  tile(60, 400, '항력 계수 Cd (평균)', num(f.cd, 2), '성긴 메시 ' + num(c0.cd, 2) + ' · 흔들림 ' + num(f.cdMin, 2) + '~' + num(f.cdMax, 2), 3.0, ACCENT);
+  tile(480, 400, R.uInf + ' m/s에서의 항력', num(f.dragMN, 2) + ' MN', '기준 면적 ' + R.areaRef + ' m²', 3.5);
+  tile(900, 400, '벽면 y+ (평균)', num(f.yPlusAvg, 0), '벽 함수 유효 범위를 크게 넘음', 4.0);
+  // Cd against iteration, both runs
+  const a = smooth(4.5, 5.1, lt);
+  if (a > 0) {
+    g.save(); g.globalAlpha *= a;
+    const x = 1320, y = 808, w = 540, h = 140;
+    rrect(x, y, w, h, 12); g.fillStyle = '#121820'; g.fill(); g.strokeStyle = '#27323c'; g.lineWidth = 2; g.stroke();
+    const itMax = Math.max(f.iterations, c0.iterations), lo = 0.9, hi = 1.25;
+    const px = (it) => x + 60 + (it / itMax) * (w - 84), py = (v) => y + h - 28 - (clamp(v, lo, hi) - lo) / (hi - lo) * (h - 76);
+    text('Cd 이력', x + 20, y + 30, { size: 20, color: MUTED });
+    for (const v of [1.0, 1.2]) {
+      g.strokeStyle = '#27323c'; g.lineWidth = 1; g.beginPath(); g.moveTo(px(0), py(v)); g.lineTo(px(itMax), py(v)); g.stroke();
+      text(v.toFixed(1), px(0) - 8, py(v) + 6, { size: 16, color: DIM, align: 'right' });
+    }
+    text('반복 ' + num(itMax, 0) + '회', px(itMax), y + h - 8, { size: 16, color: DIM, align: 'right' });
+    const reveal = smooth(5.0, 7.5, lt);
+    for (const [run, col, lw] of [[c0, '#6f7f8c', 1.5], [f, ACCENT, 2.5]]) {
+      g.strokeStyle = col; g.lineWidth = lw; g.beginPath();
+      let first = true;
+      for (const [it, cd] of run.history) { if (it > reveal * itMax) break; if (first) { g.moveTo(px(it), py(cd)); first = false; } else g.lineTo(px(it), py(cd)); }
+      g.stroke();
+    }
+    text('고운 메시', x + w - 20, y + 30, { size: 17, color: ACCENT, align: 'right' });
+    text('성긴 메시', x + w - 110, y + 30, { size: 17, color: '#8d9aa5', align: 'right' });
+    g.restore();
+  }
+  text('잔차가 완전히 수렴하지 않았고 경계층 격자가 없어, 크기 정도를 보는 1차 추정입니다.', 60, 986, { size: 21, color: INK, alpha: smooth(7.5, 8.3, lt) });
+  g.restore();
+}
+
+function sStatus(lt, k) {
+  text('지금까지', W / 2, 250, { size: 54, weight: 700, align: 'center', alpha: k * smooth(0, 0.6, lt) });
+  const list = [['✓', '형상 · STEP · STL', OK], ['✓', 'Gmsh 메시 · 사면체 68만 개', OK], ['✓', 'CfdOF 해석 문서 · OpenFOAM 케이스 파일', OK],
+    ['✓', 'OpenFOAM 해석 · Cd ≈ ' + num(A.cfd.fine.cd, 2) + ' (1차 추정)', OK]];
+  list.forEach((r, i) => {
+    const a = k * smooth(0.4 + i * 0.35, 0.9 + i * 0.35, lt);
+    text(r[0], 560, 370 + i * 70, { size: 34, weight: 700, color: r[2], alpha: a, align: 'center' });
+    text(r[1], 610, 370 + i * 70, { size: 32, alpha: a });
+  });
+  const a = k * smooth(2.4, 3.2, lt);
+  text('다음 장면   플립 · 포획 시퀀스', W / 2, 760, { size: 40, weight: 700, align: 'center', alpha: a });
+  text('사진과 영상에 맞춘 키프레임 연출 애니메이션입니다. 위 유동 해석이나 비행 계산으로 움직이는 것이 아닙니다.', W / 2, 812, { size: 24, color: MUTED, align: 'center', alpha: a });
+}
+
+const SCENES = [
+  { a: 0, b: 5, f: sTitle, step: -1 }, { a: 5, b: 16, f: sShape, step: 0 }, { a: 16, b: 23, f: sExport, step: 1 },
+  { a: 23, b: 36, f: sMesh, step: 2 }, { a: 36, b: 48, f: sCfd, step: 3 }, { a: 48, b: 62, f: sResult, step: 4 },
+  { a: 62, b: 67, f: sStatus, step: 5 },
+];
+
+function draw(t) {
+  t = clamp(t, 0, DUR - 1e-6);
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+  const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#0c1116'); bg.addColorStop(1, '#070a0d');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  for (const s of SCENES) {
+    if (t < s.a || t >= s.b) continue;
+    const lt = t - s.a, k = smooth(0, 0.45, lt) * (1 - smooth(s.b - s.a - 0.45, s.b - s.a, lt));
+    g.save(); s.f(lt, k); g.restore();
+    if (s.step >= 0) pipeline(s.step, k);
+  }
+}
+
+const state = { ready: false, recording: false, done: 0, total: 0, error: null };
+async function record(o = {}) {
+  const from = o.from || 0, to = o.to === undefined ? DUR : o.to, prefix = o.prefix || 'p1_';
+  const i0 = Math.round(from * FPS), i1 = Math.round(to * FPS);
+  Object.assign(state, { recording: true, done: 0, total: i1 - i0, error: null });
+  try {
+    for (let i = i0; i < i1; i++) {
+      draw(i / FPS);
+      const r = await fetch('/__shot?name=' + prefix + String(i).padStart(5, '0'), { method: 'POST', body: c.toDataURL('image/jpeg', 0.94) });
+      if (!r.ok) throw new Error('frame ' + i + ': ' + r.status);
+      state.done++;
+    }
+  } catch (e) { state.error = String(e && e.message || e); }
+  state.recording = false;
+  return state;
+}
+
+window.__proc = { W, H, FPS, DUR, draw, record, state, shot: (t, q) => { draw(t); return c.toDataURL('image/jpeg', q || 0.85); } };
+init().then(() => { state.ready = true; draw(Number(new URLSearchParams(location.search).get('t') || 0)); })
+  .catch((e) => { state.error = String(e && e.message || e); console.error(e); });
+</script>
+</html>

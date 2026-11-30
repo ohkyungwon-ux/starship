@@ -1,0 +1,24 @@
+// air around the ship, configuration "bellyflop"; lengths in metres
+SetFactory("OpenCASCADE");
+Geometry.OCCTargetUnit = "M";
+v() = ShapeFromFile("fluid_bellyflop.step");
+inlet() = Surface In BoundingBox {89.950, -90.050, -100.050, 90.050, 90.050, 100.050};
+outlet() = Surface In BoundingBox {-160.050, -90.050, -100.050, -159.950, 90.050, 100.050};
+s1() = Surface In BoundingBox {-160.050, -90.050, -100.050, 90.050, -89.950, 100.050};
+s2() = Surface In BoundingBox {-160.050, 89.950, -100.050, 90.050, 90.050, 100.050};
+s3() = Surface In BoundingBox {-160.050, -90.050, -100.050, 90.050, 90.050, -99.950};
+s4() = Surface In BoundingBox {-160.050, -90.050, 99.950, 90.050, 90.050, 100.050};
+ship() = Surface In BoundingBox {-30, -30, -40, 30, 30, 40};
+Physical Surface("inlet") = {inlet()};
+Physical Surface("outlet") = {outlet()};
+Physical Surface("sides") = {s1(), s2(), s3(), s4()};
+Physical Surface("ship") = {ship()};
+Physical Volume("air") = {v()};
+Field[1] = Distance; Field[1].SurfacesList = {ship()}; Field[1].Sampling = 20;
+Field[2] = Threshold; Field[2].InField = 1; Field[2].SizeMin = 0.35; Field[2].SizeMax = 12; Field[2].DistMin = 1.0; Field[2].DistMax = 70;
+Field[3] = Box; Field[3].VIn = 2.0; Field[3].VOut = 12; Field[3].XMin = -90; Field[3].XMax = 8; Field[3].YMin = -14; Field[3].YMax = 14; Field[3].ZMin = -32; Field[3].ZMax = 32; Field[3].Thickness = 30;
+Field[4] = Min; Field[4].FieldsList = {2, 3};
+Background Field = 4;
+Mesh.MeshSizeExtendFromBoundary = 0; Mesh.MeshSizeFromPoints = 0; Mesh.MeshSizeFromCurvature = 0;
+Mesh.Algorithm = 6; Mesh.Algorithm3D = 1; Mesh.Optimize = 1;
+Mesh.MshFileVersion = 2.2;

@@ -1,0 +1,20 @@
+// Air around the ship for wind from any direction in the x-z plane. Units: metres.
+SetFactory("OpenCASCADE");
+Geometry.OCCTargetUnit = "M";
+v() = ShapeFromFile("fluid_traj.step");
+ship() = Surface In BoundingBox {-30, -30, -40, 30, 30, 40};
+all() = Abs(Boundary{ Volume{v()}; });
+far() = all();
+far() -= ship();
+Physical Surface("farfield") = {far()};
+Physical Surface("ship") = {ship()};
+Physical Volume("air") = {v()};
+Field[1] = Distance; Field[1].SurfacesList = {ship()}; Field[1].Sampling = 20;
+Field[2] = Threshold; Field[2].InField = 1; Field[2].SizeMin = 0.5; Field[2].SizeMax = 3.6;
+Field[2].DistMin = 1.0; Field[2].DistMax = 30; Field[2].StopAtDistMax = 1;
+Field[3] = Threshold; Field[3].InField = 1; Field[3].SizeMin = 3.6; Field[3].SizeMax = 14;
+Field[3].DistMin = 36; Field[3].DistMax = 135;
+Field[4] = Min; Field[4].FieldsList = {2, 3};
+Background Field = 4;
+Mesh.MeshSizeExtendFromBoundary = 0; Mesh.MeshSizeFromPoints = 0; Mesh.MeshSizeFromCurvature = 0;
+Mesh.Algorithm = 6; Mesh.Algorithm3D = 1; Mesh.Optimize = 1; Mesh.MshFileVersion = 2.2;

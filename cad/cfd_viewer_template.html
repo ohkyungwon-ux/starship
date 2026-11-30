@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>궤적 CFD 3D 뷰어</title>
+<style>
+  :root { color-scheme: dark; --ink: #e8edf1; --muted: #b0bbc4; --dim: #78848e; --panel: rgba(8, 11, 15, .82); --edge: #2a3540;
+          --accent: #ffa24a; --line: #62c6ff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #090d11; color: var(--ink);
+               font: 14px/1.45 "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
+  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--edge); border-radius: 12px; padding: 12px 14px;
+           backdrop-filter: blur(6px); }
+  #info { left: 16px; top: 16px; width: 330px; }
+  #info h1 { font-size: 17px; margin: 0 0 8px; font-weight: 700; }
+  #read { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; font-variant-numeric: tabular-nums; }
+  #read dt { color: var(--muted); }
+  #read dd { margin: 0; text-align: right; font-weight: 600; }
+  #read dt small, #src { color: var(--dim); font-weight: 400; font-size: 12px; }
+  #src { margin-top: 8px; }
+  #side { right: 16px; top: 16px; width: 272px; max-height: calc(100% - 104px); overflow: auto; }
+  #scale { left: 16px; top: 240px; width: 236px; }
+  #side h2 { font-size: 12px; font-weight: 700; color: var(--muted); margin: 12px 0 5px; letter-spacing: .02em; }
+  #side h2:first-child { margin-top: 0; }
+  label { display: flex; align-items: center; gap: 7px; padding: 2px 0; cursor: pointer; }
+  input[type=checkbox], input[type=radio] { accent-color: var(--line); margin: 0; flex: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: center; }
+  .cut { margin: 0 0 6px 21px; display: grid; grid-template-columns: 1fr 62px; gap: 2px 8px; align-items: center; }
+  .cut input[type=range] { width: 100%; margin: 0; accent-color: var(--line); }
+  .cut output { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .cut small { grid-column: 1 / -1; color: var(--dim); font-size: 12px; }
+  button, select { font: inherit; color: var(--ink); background: #141b22; border: 1px solid var(--edge); border-radius: 7px;
+                   padding: 4px 9px; cursor: pointer; }
+  button:hover, select:hover { border-color: #4a5a68; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--line); outline-offset: 1px; }
+  .bars { display: flex; gap: 6px; margin-top: 4px; }
+  .bars figure { margin: 0; flex: 1; }
+  .bars figcaption { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .swatch { display: inline-block; width: 18px; height: 3px; background: var(--accent); vertical-align: middle; margin-right: 6px; }
+  #bar { left: 16px; right: 16px; bottom: 14px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+  #play { width: 74px; }
+  #tl { position: relative; flex: 1; height: 30px; }
+  #time { position: absolute; left: 0; right: 0; top: 2px; width: 100%; margin: 0; accent-color: var(--line); }
+  #ticks { position: absolute; left: 8px; right: 8px; bottom: 0; height: 8px; pointer-events: none; }
+  #ticks i { position: absolute; bottom: 0; width: 2px; height: 7px; margin-left: -1px; background: var(--accent); border-radius: 1px; }
+  #clock { width: 86px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  #note { position: fixed; left: 16px; bottom: 76px; max-width: calc(100% - 336px); color: var(--muted); font-size: 12px;
+          pointer-events: none; background: var(--panel); border-radius: 8px; padding: 6px 10px; }
+  #tip { position: fixed; pointer-events: none; background: rgba(8, 11, 15, .92); border: 1px solid #4a5a68; border-radius: 7px;
+         padding: 3px 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #err, #wait { left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 420px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px), (max-height: 640px) { #scale { display: none; } }
+  @media (max-width: 760px) { #info { width: calc(100% - 32px); } #side { top: auto; bottom: 76px; max-height: 40%; } #note { display: none; } }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<section class="panel" id="info">
+  <h1>40초 궤적 준정상 CFD · 3D 뷰어</h1>
+  <dl id="read">
+    <dt>시각</dt><dd id="r-t"></dd>
+    <dt>단계</dt><dd id="r-phase"></dd>
+    <dt>속력 <small>연출값</small></dt><dd id="r-v"></dd>
+    <dt>기수와 상대풍 사이 각 <small>연출값</small></dt><dd id="r-a"></dd>
+    <dt>고도 <small>연출값</small></dt><dd id="r-h"></dd>
+    <dt>항력 <small>CFD</small></dt><dd id="r-d"></dd>
+  </dl>
+  <div id="src"></div>
+</section>
+
+<section class="panel" id="side">
+  <h2>표시</h2>
+  <label><input type="checkbox" id="l-hull" checked> 기체 표면 압력</label>
+  <label><input type="checkbox" id="l-lines" checked> 유선</label>
+  <label><input type="checkbox" id="l-wind" checked> <span><span class="swatch"></span>상대풍 방향</span></label>
+
+  <h2>단면 (슬라이더로 이동)</h2>
+  <label><input type="checkbox" id="l-cutY" checked> 세로 단면</label>
+  <div class="cut"><input type="range" id="c-cutY" aria-label="세로 단면 위치 (m)"><output id="o-cutY"></output>
+    <small>날개 폭 방향으로 이동 · 0은 플립 평면</small></div>
+  <label><input type="checkbox" id="l-cutZ"> 가로 단면</label>
+  <div class="cut"><input type="range" id="c-cutZ" aria-label="가로 단면 위치 (m)"><output id="o-cutZ"></output>
+    <small>기체 길이 방향으로 이동 · ＋는 기수 쪽</small></div>
+  <label><input type="checkbox" id="l-cutX"> 배면 단면</label>
+  <div class="cut"><input type="range" id="c-cutX" aria-label="배면 단면 위치 (m)"><output id="o-cutX"></output>
+    <small>배–등 방향으로 이동 · ＋는 배 쪽</small></div>
+  <div class="row">
+    <span>단면 값</span>
+    <label><input type="radio" name="qty" value="speed" checked> 속력</label>
+    <label><input type="radio" name="qty" value="pressure"> 압력</label>
+    <button id="cut-reset">가운데로</button>
+  </div>
+
+  <h2>기준</h2>
+  <label><input type="radio" name="frame" value="ground" checked> 지면 기준 (자세 재현)</label>
+  <label><input type="radio" name="frame" value="body"> 기체 고정</label>
+  <h2>보는 방향</h2>
+  <div class="row" style="gap: 5px">
+    <button data-view="side">옆</button><button data-view="belly">배 쪽</button><button data-view="back">등 쪽</button>
+    <button data-view="nose">기수 쪽</button><button data-view="tail">꼬리 쪽</button>
+  </div>
+</section>
+
+<section class="panel" id="scale">
+  <div class="row">
+    <select id="p-max" aria-label="압력 색 범위">
+      <option value="1000">±1 kPa</option><option value="3000" selected>±3 kPa</option><option value="5000">±5 kPa</option>
+      <option value="8000">±8 kPa</option>
+    </select>
+    <label><input type="checkbox" id="p-root" checked> 작은 값 확대</label>
+  </div>
+  <div class="bars" style="margin-top: 8px">
+    <figure><figcaption>압력 (kPa)</figcaption><canvas id="bar-p" width="100" height="216"></canvas></figure>
+    <figure><figcaption>속력 (m/s)</figcaption><canvas id="bar-v" width="100" height="216"></canvas></figure>
+  </div>
+</section>
+
+<div id="note">궤적은 키프레임 연출값 · 각 시점의 자세와 속도로 정상 해석한 뒤 시간 보간 · 엔진 플룸, 타워, 회전 속도 효과, 플랩 접힘은 포함하지 않음<br>
+  드래그: 회전 · 휠: 확대 · 오른쪽 드래그: 이동 · 표면이나 단면에 마우스를 올리면 값 표시 · 스페이스: 재생/정지</div>
+
+<section class="panel" id="bar">
+  <button id="play">재생</button>
+  <div id="tl"><input type="range" id="time" min="0" max="40" step="0.01" value="0" aria-label="시각 (초)"><div id="ticks"></div></div>
+  <select id="rate" aria-label="재생 속도"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select>
+  <div id="clock"></div>
+</section>
+
+<div id="tip" hidden></div>
+<section class="panel" id="wait">해석 데이터를 푸는 중…</section>
+<section class="panel" id="err" hidden>three.js를 불러오지 못했습니다. 이 페이지는 three.js를 인터넷(cdn.jsdelivr.net)에서 받아 오므로 연결이 필요합니다. 해석 데이터는 이 파일 안에 들어 있습니다.</section>
+
+<script id="bin" type="application/octet-stream">__DATA_B64__</script>
+<script id="vol" type="application/octet-stream">__VOL_B64__</script>
+<script type="module">
+const META = /*__META__*/;
+const $ = (id) => document.getElementById(id);
+let THREE, OrbitControls;
+try {
+  THREE = await import('three');
+  ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
+} catch (e) {
+  $('wait').hidden = true;
+  $('err').hidden = false;
+  throw e;
+}
+
+// ───── data: surface and streamlines sit in one binary block (META.arrays); the grids come gzipped in a second one
+function unpack(id) {
+  const raw = atob($(id).textContent.trim()), out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+const bytes = unpack('bin');
+const TYPES = { float32: Float32Array, uint32: Uint32Array, int16: Int16Array, uint16: Uint16Array };
+const arr = (name) => { const a = META.arrays[name]; return new TYPES[a.dtype](bytes.buffer, a.offset, a.count); };
+const volBytes = new Uint8Array(await new Response(new Blob([unpack('vol')]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+if (volBytes.length !== META.vol.bytes) throw new Error('grid data: ' + volBytes.length + ' bytes, expected ' + META.vol.bytes);
+$('wait').hidden = true;
+
+const S = META.states, TS = S.map((s) => s.t), N = S.length;
+const T_END = 40, T_STOP = 27.3;                       // the vehicle hangs from the arms from T_STOP on: no flow
+const SPEED_MAX = 110, V_REF = 73.9;
+const PHASE = { descent: '벨리플롭', ignition: '엔진 점화', flip: '플립', landing: '착륙 연소', catch: '타워 포획', secured: '포획 완료' };
+const R = META.traj;
+
+function rowAt(t) {
+  const x = Math.min(Math.max(t * R.fps, 0), R.speed.length - 1), i = Math.floor(x), j = Math.min(i + 1, R.speed.length - 1), k = x - i;
+  const L = (a) => (a[i] == null ? null : a[i] + ((a[j] == null ? a[i] : a[j]) - a[i]) * k);
+  return { speed: L(R.speed), aoa: L(R.aoaDeg), alt: L(R.alt), nose: L(R.noseDeg), wx: L(R.wx), wz: L(R.wz), phase: R.phase[i] };
+}
+// the two solved moments around t and the weight of the second; -1 stands for still air
+function bracket(t) {
+  if (t >= T_STOP) return { a: -1, b: -1, k: 0 };
+  if (t >= TS[N - 1]) return { a: N - 1, b: -1, k: (t - TS[N - 1]) / (T_STOP - TS[N - 1]) };
+  if (t <= TS[0]) return { a: 0, b: 0, k: 0 };
+  let i = 0;
+  while (TS[i + 1] < t) i++;
+  return { a: i, b: i + 1, k: (t - TS[i]) / (TS[i + 1] - TS[i]) };
+}
+function cdAt(t) {
+  if (t <= TS[0]) return S[0].cd;
+  for (let i = 0; i < N - 1; i++) if (t <= TS[i + 1]) return S[i].cd + (S[i + 1].cd - S[i].cd) * (t - TS[i]) / (TS[i + 1] - TS[i]);
+  return S[N - 1].cd;
+}
+
+// ───── colour scales
+const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+const LUT = {};
+for (const k of Object.keys(META.lut)) LUT[k] = { srgb: META.lut[k], lin: Float32Array.from(META.lut[k], (c) => toLinear(c / 255)) };
+const opt = { pMax: 3000, pRoot: true, qty: 'speed' };
+const mapP = (p) => {
+  const x = Math.max(-1, Math.min(1, p / opt.pMax));
+  return 0.5 + 0.5 * (opt.pRoot ? Math.sign(x) * Math.sqrt(Math.abs(x)) : x);
+};
+const mapV = (v) => v / SPEED_MAX;
+
+// ───── scene
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setClearColor(0x090d11);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 1, 3000);
+camera.position.set(-95, 60, 285);
+scene.add(camera);
+scene.add(new THREE.AmbientLight(0xffffff, 2.0));
+const head = new THREE.DirectionalLight(0xffffff, 1.15);      // a light that travels with the camera
+head.position.set(0.4, 0.6, 1);
+camera.add(head);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.minDistance = 25;
+controls.maxDistance = 900;
+const grid = new THREE.GridHelper(600, 30, 0x2f3c48, 0x18212a);  // only says which way is level; not the real ground
+grid.position.y = -120;
+scene.add(grid);
+
+// everything from the solver lives in the vehicle's axes (+x belly, +z nose) inside this group
+const body = new THREE.Group();
+body.matrixAutoUpdate = false;
+scene.add(body);
+
+// the vehicle surface, coloured point by point
+const hull = (() => {
+  const pos = arr('hull.pos'), g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setIndex(new THREE.BufferAttribute(arr('hull.tri'), 1));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pos.length), 3));
+  g.computeVertexNormals();
+  const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  body.add(mesh);
+  return { mesh, vals: S.map((_, k) => arr(`hull.p.${k}`)), cur: new Float32Array(pos.length / 3) };
+})();
+function blendHull(br) {
+  const A = br.a < 0 ? null : hull.vals[br.a], B = br.b < 0 ? null : hull.vals[br.b], k = br.k, out = hull.cur;
+  for (let i = 0; i < out.length; i++) { const a = A ? A[i] : 0, b = B ? B[i] : 0; out[i] = a + (b - a) * k; }
+  const col = hull.mesh.geometry.attributes.color, c = col.array, lut = LUT.coolwarm.lin;
+  for (let i = 0; i < out.length; i++) {
+    const j = 3 * Math.max(0, Math.min(255, Math.round(mapP(out[i]) * 255)));
+    c[3 * i] = lut[j]; c[3 * i + 1] = lut[j + 1]; c[3 * i + 2] = lut[j + 2];
+  }
+  col.needsUpdate = true;
+}
+
+// ───── the flow on a regular grid: one 3D texture per solved moment and quantity; the planes are cut out of it
+const VOL = META.vol, [NX, NY, NZ] = VOL.dims, NV = NX * NY * NZ, VH = VOL.h;
+const VMAX = VOL.min.map((m, i) => m + (VOL.dims[i] - 1) * VH);
+const volData = { speed: [], pressure: [] }, volTex = { speed: [], pressure: [] };
+function tex3(data, nx, ny, nz) {
+  const t = new THREE.Data3DTexture(data, nx, ny, nz);
+  t.format = THREE.RedFormat; t.type = THREE.UnsignedByteType;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.unpackAlignment = 1;
+  t.needsUpdate = true;
+  return t;
+}
+for (let k = 0; k < N; k++) {
+  volData.speed.push(volBytes.subarray(2 * k * NV, (2 * k + 1) * NV));
+  volData.pressure.push(volBytes.subarray((2 * k + 1) * NV, (2 * k + 2) * NV));
+  volTex.speed.push(tex3(volData.speed[k], NX, NY, NZ));
+  volTex.pressure.push(tex3(volData.pressure[k], NX, NY, NZ));
+}
+const STILL = { speed: 0, pressure: 128 };              // the stored byte for still air
+const stillTex = { speed: tex3(new Uint8Array([0]), 1, 1, 1), pressure: tex3(new Uint8Array([128]), 1, 1, 1) };
+const lutTex = {};
+for (const k of Object.keys(LUT)) {
+  const d = new Uint8Array(256 * 4);
+  for (let i = 0; i < 256; i++) { d[4 * i] = LUT[k].srgb[3 * i]; d[4 * i + 1] = LUT[k].srgb[3 * i + 1]; d[4 * i + 2] = LUT[k].srgb[3 * i + 2]; d[4 * i + 3] = 255; }
+  lutTex[k] = new THREE.DataTexture(d, 256, 1);
+  lutTex[k].minFilter = lutTex[k].magFilter = THREE.LinearFilter;
+  lutTex[k].needsUpdate = true;
+}
+// uniforms shared by the three planes
+const U = {
+  uA: { value: volTex.speed[0] }, uB: { value: volTex.speed[0] }, uK: { value: 0 }, uLut: { value: lutTex.viridis },
+  uMin: { value: new THREE.Vector3(VOL.min[0] - VH / 2, VOL.min[1] - VH / 2, VOL.min[2] - VH / 2) },
+  uSize: { value: new THREE.Vector3(NX * VH, NY * VH, NZ * VH) },
+  uPressure: { value: 0 }, uSpeedTop: { value: VOL.speedTop }, uSpeedMax: { value: SPEED_MAX },
+  uPRef: { value: VOL.pRef }, uPMax: { value: opt.pMax }, uRoot: { value: 1 },
+};
+const decodeP = (e) => { const s = (e - 128) / 127; return Math.sign(s) * s * s * VOL.pRef; };
+function cutMaterial() {
+  return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, transparent: true,
+    uniforms: { ...U, uShift: { value: new THREE.Vector3() } },
+    vertexShader: `uniform vec3 uShift; varying vec3 vP;
+      void main() { vP = position + uShift; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `precision highp sampler3D;
+      uniform sampler3D uA; uniform sampler3D uB; uniform sampler2D uLut;
+      uniform vec3 uMin; uniform vec3 uSize;
+      uniform float uK, uPressure, uSpeedTop, uSpeedMax, uPRef, uPMax, uRoot;
+      varying vec3 vP;
+      float dec(float e) { float s = (e * 255.0 - 128.0) / 127.0; return sign(s) * s * s * uPRef; }
+      void main() {
+        vec3 u = (vP - uMin) / uSize;
+        float a = texture(uA, u).r, b = texture(uB, u).r, t;
+        if (uPressure < 0.5) t = mix(a, b, uK) * uSpeedTop / uSpeedMax;
+        else {
+          float x = clamp(mix(dec(a), dec(b), uK) / uPMax, -1.0, 1.0);
+          t = 0.5 + 0.5 * (uRoot > 0.5 ? sign(x) * sqrt(abs(x)) : x);
+        }
+        gl_FragColor = vec4(texture2D(uLut, vec2(clamp(t, 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0, 0.5)).rgb, 0.92);
+      }`,
+  });
+}
+// a plane across the whole grid, normal to one of the vehicle's axes; `pos` is where it sits along that axis
+const AXIS = { cutX: 0, cutY: 1, cutZ: 2 };
+const cuts = {};
+for (const name of Object.keys(AXIS)) {
+  const ax = AXIS[name], [p, q] = [0, 1, 2].filter((i) => i !== ax), v = [];
+  for (const [s, t] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+    const c = [0, 0, 0];
+    c[p] = s ? VMAX[p] : VOL.min[p]; c[q] = t ? VMAX[q] : VOL.min[q];
+    v.push(...c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(v), 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  const mesh = new THREE.Mesh(g, cutMaterial());
+  mesh.renderOrder = 1;
+  body.add(mesh);
+  cuts[name] = { mesh, ax, pos: 0, min: VOL.min[ax], max: VMAX[ax] };
+}
+function placeCut(name) {
+  const c = cuts[name], s = [0, 0, 0];
+  s[c.ax] = c.pos;
+  c.mesh.position.fromArray(s);
+  c.mesh.material.uniforms.uShift.value.fromArray(s);
+}
+// the stored byte at a point of the grid (trilinear, like the texture lookup), or null outside the box
+function volByte(data, x, y, z) {
+  const f = [(x - VOL.min[0]) / VH, (y - VOL.min[1]) / VH, (z - VOL.min[2]) / VH], n = VOL.dims, i = [0, 0, 0], w = [0, 0, 0];
+  for (let d = 0; d < 3; d++) {
+    if (f[d] < -1e-6 || f[d] > n[d] - 1 + 1e-6) return null;
+    i[d] = Math.max(0, Math.min(n[d] - 2, Math.floor(f[d]))); w[d] = f[d] - i[d];
+  }
+  const at = (dx, dy, dz) => data[(i[0] + dx) + NX * ((i[1] + dy) + NY * (i[2] + dz))];
+  const lx = (dy, dz) => at(0, dy, dz) * (1 - w[0]) + at(1, dy, dz) * w[0];
+  const ly = (dz) => lx(0, dz) * (1 - w[1]) + lx(1, dz) * w[1];
+  return ly(0) * (1 - w[2]) + ly(1) * w[2];
+}
+// speed (m/s) or gauge pressure (Pa) of the flow at a point in the vehicle's axes at the current time
+function flowAt(qty, x, y, z) {
+  const br = st.br, data = volData[qty];
+  const a = br.a < 0 ? STILL[qty] : volByte(data[br.a], x, y, z), b = br.b < 0 ? STILL[qty] : volByte(data[br.b], x, y, z);
+  if (a == null || b == null) return null;
+  return qty === 'speed' ? (a + (b - a) * br.k) / 255 * VOL.speedTop : decodeP(a) + (decodeP(b) - decodeP(a)) * br.k;
+}
+
+// streamlines of each solved moment; a dash travels along each one with the flow
+const lineMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  uniforms: { uPhase: { value: 0 }, uPeriod: { value: 0.6 } },
+  vertexShader: `attribute float aT; attribute float aSeed; varying float vT; varying float vSeed;
+    void main() { vT = aT; vSeed = aSeed; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform float uPhase; uniform float uPeriod; varying float vT; varying float vSeed;
+    void main() {
+      float ph = fract(vT / uPeriod - uPhase + vSeed);
+      float dash = smoothstep(0.0, 0.04, ph) * (1.0 - smoothstep(0.24, 0.30, ph));
+      gl_FragColor = vec4(vec3(1.0), 0.14 + 0.82 * dash);
+    }`,
+});
+const lineSets = S.map(() => null);
+function lineSet(k) {
+  if (lineSets[k] || !S[k].lines) return lineSets[k];
+  const q = arr(`lines.pos.${k}`), n = arr(`lines.n.${k}`), total = q.length / 3;
+  const pos = new Float32Array(q.length), seedOf = new Float32Array(total), idx = [];
+  for (let i = 0; i < q.length; i++) pos[i] = q[i] / META.posQ;
+  let at = 0;
+  for (let l = 0; l < n.length; l++) {
+    for (let i = 0; i < n[l]; i++) { seedOf[at + i] = (l * 0.61803) % 1; if (i) idx.push(at + i - 1, at + i); }
+    at += n[l];
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('aT', new THREE.BufferAttribute(arr(`lines.t.${k}`), 1));
+  g.setAttribute('aSeed', new THREE.BufferAttribute(seedOf, 1));
+  g.setIndex(idx);
+  const obj = new THREE.LineSegments(g, lineMat);
+  obj.renderOrder = 2;
+  obj.visible = false;
+  body.add(obj);
+  return (lineSets[k] = obj);
+}
+
+const wind = new THREE.ArrowHelper(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(), 20, 0xffa24a, 6, 3);
+body.add(wind);
+
+// ───── state
+const st = { t: 0, playing: false, rate: 1, frame: 'ground', dirty: true, lineState: -1, br: bracket(0) };
+const show = { hull: true, lines: true, wind: true, cutY: true, cutZ: false, cutX: false };
+const fmt = (v, d) => v.toFixed(d);
+const signed = (v, d) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(d);
+
+function setBodyFrame(noseDeg) {
+  // ground frame: the same roll as in the videos, so that the ground is down and the flip is seen from the side
+  const a = THREE.MathUtils.degToRad(st.frame === 'ground' ? noseDeg : 0), s = Math.sin(a), c = Math.cos(a);
+  body.matrix.makeBasis(new THREE.Vector3(s, -c, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(c, s, 0));
+  body.matrixWorldNeedsUpdate = true;
+}
+
+function apply() {
+  const t = st.t, br = (st.br = bracket(t)), row = rowAt(t);
+  blendHull(br);
+  setBodyFrame(row.nose);
+  hull.mesh.visible = show.hull;
+  grid.visible = st.frame === 'ground';
+
+  // the planes: both moments' grids of the chosen quantity, blended in the shader
+  const q = opt.qty, tex = volTex[q];
+  U.uA.value = br.a < 0 ? stillTex[q] : tex[br.a];
+  U.uB.value = br.b < 0 ? stillTex[q] : tex[br.b];
+  U.uK.value = br.k;
+  U.uPressure.value = q === 'pressure' ? 1 : 0;
+  U.uLut.value = q === 'pressure' ? lutTex.coolwarm : lutTex.viridis;
+  U.uPMax.value = opt.pMax;
+  U.uRoot.value = opt.pRoot ? 1 : 0;
+  for (const name of Object.keys(cuts)) {
+    cuts[name].mesh.visible = show[name];
+    placeCut(name);
+    $('o-' + name).textContent = signed(cuts[name].pos, 1) + ' m';
+    $('c-' + name).value = cuts[name].pos;
+  }
+
+  // streamlines and the dash period of the nearest solved moment
+  const flowing = row.speed > 1 && t < T_STOP;
+  const k = br.a < 0 ? -1 : (br.b < 0 || br.k < 0.5 ? br.a : br.b);
+  if (st.lineState >= 0 && lineSets[st.lineState]) lineSets[st.lineState].visible = false;
+  st.lineState = -1;
+  if (show.lines && flowing && k >= 0) {
+    const obj = lineSet(k);
+    if (obj) { obj.visible = true; st.lineState = k; lineMat.uniforms.uPeriod.value = 0.6 * V_REF / Math.max(S[k].speed, 1); }
+  }
+  // the relative wind: an arrow upwind of the vehicle, on the side of the default view
+  const w = Math.hypot(row.wx, row.wz);
+  wind.visible = show.wind && flowing && w > 1;
+  if (wind.visible) {
+    const d = new THREE.Vector3(row.wx / w, 0, row.wz / w);
+    wind.setDirection(d);
+    wind.position.set(-d.x * 62, -14, -d.z * 62);
+  }
+
+  $('r-t').textContent = 'T+' + fmt(t, 1) + ' s';
+  $('r-phase').textContent = PHASE[row.phase] || row.phase;
+  $('r-v').textContent = fmt(row.speed, 1) + ' m/s';
+  $('r-a').textContent = row.aoa == null ? '–' : fmt(row.aoa, 0) + '°';
+  $('r-h').textContent = fmt(Math.max(row.alt, 0), 0) + ' m';
+  const drag = t < T_STOP ? cdAt(t) * 0.5 * META.rho * row.speed * row.speed * META.areaRef : 0;
+  $('r-d').textContent = fmt(drag / 1e6, 2) + ' MN';
+  let src;
+  if (br.a < 0) src = '포획 후 정지 상태 (유동 없음)';
+  else if (br.b < 0) src = br.k < 1e-3 ? `T+${TS[N - 1]} s 해석 결과` : `T+${TS[N - 1]} s 해석과 정지 상태 사이 보간`;
+  else if (br.a === br.b || br.k < 1e-3) src = `T+${TS[br.a]} s 해석 결과`;
+  else if (br.k > 1 - 1e-3) src = `T+${TS[br.b]} s 해석 결과`;
+  else src = `T+${TS[br.a]} s와 T+${TS[br.b]} s 해석 사이 보간`;
+  $('src').textContent = src + (st.lineState >= 0 ? ` · 유선은 T+${TS[st.lineState]} s 것` : '');
+  $('clock').textContent = 'T+' + fmt(t, 1) + ' s';
+  $('time').value = t;
+  st.dirty = false;
+}
+
+// ───── colour bars
+function drawBar(id, lut, ticks) {
+  const cv = $(id), dpr = Math.min(window.devicePixelRatio || 1, 2), w = 100, h = 216;
+  cv.width = w * dpr; cv.height = h * dpr; cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  const g = cv.getContext('2d');
+  g.scale(dpr, dpr);
+  g.clearRect(0, 0, w, h);
+  const y0 = 8, bh = 200, bw = 18;
+  for (let j = 0; j < bh; j++) {
+    const i = 3 * Math.round(255 * (1 - j / (bh - 1)));
+    g.fillStyle = `rgb(${lut[i]},${lut[i + 1]},${lut[i + 2]})`;
+    g.fillRect(0, y0 + j, bw, 1.5);
+  }
+  g.strokeStyle = '#c8d0d6'; g.lineWidth = 1; g.strokeRect(0.5, y0 + 0.5, bw - 1, bh - 1);
+  g.fillStyle = '#e8edf1'; g.font = '12px "Malgun Gothic", system-ui, sans-serif'; g.textBaseline = 'middle';
+  for (const [u, label] of ticks) {
+    const y = y0 + (1 - u) * (bh - 1);
+    g.fillRect(bw, y - 0.5, 5, 1);
+    g.fillText(label, bw + 9, y);
+  }
+}
+function drawBars() {
+  // kPa values that get a tick: round numbers, closer together near zero on the square-root scale
+  const m = opt.pMax / 1000, ROOT = { 1: [1, 0.3, 0.1], 3: [3, 1, 0.3], 5: [5, 2, 0.5], 8: [8, 3, 1] };
+  const ticks = [[0.5, '0']];
+  for (const v of (opt.pRoot ? ROOT[m] : [m, m / 2])) for (const s of [1, -1]) ticks.push([mapP(s * v * 1000), (s > 0 ? '+' : '−') + v]);
+  drawBar('bar-p', LUT.coolwarm.srgb, ticks);
+  drawBar('bar-v', LUT.viridis.srgb, [0, 25, 50, 75, 100].map((v) => [mapV(v), String(v)]));
+}
+
+// ───── controls
+const touch = () => { st.dirty = true; };
+for (const k of Object.keys(show)) $('l-' + k).addEventListener('change', (e) => { show[k] = e.target.checked; touch(); });
+for (const name of Object.keys(cuts)) {
+  const c = cuts[name], el = $('c-' + name);
+  el.min = c.min; el.max = c.max; el.step = 0.5; el.value = 0;
+  el.addEventListener('input', () => {
+    c.pos = +el.value;
+    if (!show[name]) { show[name] = true; $('l-' + name).checked = true; }       // moving a plane shows it
+    touch();
+  });
+}
+$('cut-reset').addEventListener('click', () => { for (const name of Object.keys(cuts)) cuts[name].pos = 0; touch(); });
+for (const r of document.querySelectorAll('input[name=qty]')) r.addEventListener('change', (e) => { opt.qty = e.target.value; touch(); });
+for (const r of document.querySelectorAll('input[name=frame]')) r.addEventListener('change', (e) => { st.frame = e.target.value; touch(); });
+$('p-max').addEventListener('change', (e) => { opt.pMax = +e.target.value; drawBars(); touch(); });
+$('p-root').addEventListener('change', (e) => { opt.pRoot = e.target.checked; drawBars(); touch(); });
+$('time').addEventListener('input', (e) => { st.t = +e.target.value; touch(); });
+$('rate').addEventListener('change', (e) => { st.rate = +e.target.value; });
+function setPlaying(on) {
+  if (on && st.t >= T_END - 1e-6) st.t = 0;
+  st.playing = on;
+  $('play').textContent = on ? '정지' : '재생';
+}
+$('play').addEventListener('click', () => setPlaying(!st.playing));
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' || /^(BUTTON|SELECT|INPUT)$/.test(e.target.tagName)) return;
+  e.preventDefault(); setPlaying(!st.playing);
+});
+const VIEW = { side: [0, -1, 0], belly: [1, 0, 0], back: [-1, 0, 0], nose: [0, 0, 1], tail: [0, 0, -1] };
+function setView(name) {
+  const v = new THREE.Vector3(...VIEW[name]).transformDirection(body.matrix);
+  const dist = camera.position.distanceTo(controls.target);
+  if (Math.abs(v.y) > 0.999) v.set(0.03, v.y, 0.03).normalize();      // straight up or down has no defined "up"
+  controls.target.set(0, 0, 0);
+  camera.position.copy(v.multiplyScalar(dist));
+  controls.update();
+}
+for (const b of document.querySelectorAll('button[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
+for (const t of TS) { const i = document.createElement('i'); i.style.left = (100 * t / T_END) + '%'; i.title = `해석 시점 T+${t} s`; $('ticks').appendChild(i); }
+
+// value under the pointer
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(), tri = new THREE.Triangle(), bary = new THREE.Vector3(), loc = new THREE.Vector3();
+let hover = null, dragging = false;
+canvas.addEventListener('pointerdown', () => { dragging = true; $('tip').hidden = true; });
+window.addEventListener('pointerup', () => { dragging = false; });
+canvas.addEventListener('pointerleave', () => { hover = null; $('tip').hidden = true; });
+canvas.addEventListener('pointermove', (e) => { hover = dragging ? null : { x: e.clientX, y: e.clientY }; });
+const kPa = (p) => signed(p / 1000, 2) + ' kPa (게이지)';
+function probe() {
+  const tip = $('tip');
+  if (!hover) { tip.hidden = true; return; }
+  const r = canvas.getBoundingClientRect();
+  ptr.set(((hover.x - r.left) / r.width) * 2 - 1, -((hover.y - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const targets = [hull.mesh, ...Object.values(cuts).map((c) => c.mesh)].filter((m) => m.visible);
+  const hit = ray.intersectObjects(targets, false)[0];
+  if (!hit) { tip.hidden = true; return; }
+  body.worldToLocal(loc.copy(hit.point));
+  let text;
+  if (hit.object === hull.mesh) {
+    const p = hull.mesh.geometry.attributes.position, { a, b, c } = hit.face;
+    tri.a.fromBufferAttribute(p, a); tri.b.fromBufferAttribute(p, b); tri.c.fromBufferAttribute(p, c);
+    tri.getBarycoord(loc, bary);
+    text = '표면 압력 ' + kPa(hull.cur[a] * bary.x + hull.cur[b] * bary.y + hull.cur[c] * bary.z);
+  } else {
+    const v = flowAt(opt.qty, loc.x, loc.y, loc.z);
+    if (v == null) { tip.hidden = true; return; }
+    text = opt.qty === 'speed' ? `속력 ${v.toFixed(1)} m/s` : '압력 ' + kPa(v);
+  }
+  tip.textContent = text;
+  tip.style.left = Math.min(hover.x + 14, window.innerWidth - 230) + 'px';
+  tip.style.top = (hover.y + 14) + 'px';
+  tip.hidden = false;
+}
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+drawBars();
+
+function advance(dt) {
+  if (st.playing) {
+    st.t = Math.min(st.t + dt * st.rate, T_END);
+    st.dirty = true;
+    if (st.t >= T_END) setPlaying(false);
+  }
+  if (st.dirty) apply();
+  // dashes advance at a quarter of the flow's own pace, whether the timeline runs or not
+  lineMat.uniforms.uPhase.value = (lineMat.uniforms.uPhase.value + dt * 0.25 / lineMat.uniforms.uPeriod.value) % 1000;
+  controls.update();
+  probe();
+  renderer.render(scene, camera);
+}
+let last = performance.now();
+function tick(now) {
+  advance(Math.min((now - last) / 1000, 0.1));
+  last = now;
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// for checks from the console
+window.__viewer = {
+  THREE, scene, camera, controls, body, state: st, show, opt, cuts, setView, advance, flowAt,
+  setTime(t) { st.t = Math.max(0, Math.min(T_END, t)); st.dirty = true; apply(); renderer.render(scene, camera); },
+  hullRange() { let lo = Infinity, hi = -Infinity; for (const x of hull.cur) { if (x < lo) lo = x; if (x > hi) hi = x; } return [lo, hi]; },
+};
+</script>
+</body>
+</html>

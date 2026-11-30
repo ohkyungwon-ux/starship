@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STL 확인</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #0b0e11; color: #e8edf1; font: 13px/1.5 "Malgun Gothic", system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  p { position: fixed; left: 14px; top: 10px; margin: 0; color: #9ba8b2; }
+</style>
+<p id="msg">cad/out 의 STL 두 개: 왼쪽 벨리플롭, 오른쪽 포획 자세. 끌어서 돌려 봅니다.</p>
+<canvas id="c"></canvas>
+<script type="module">
+// Reads the two ASCII STL files that cad/starship_freecad.py wrote (metres; +Z nose, +X belly) and draws them.
+// Serve the project folder first:  node tools/serve.js 5174  ->  http://localhost:5174/cad/view.html
+import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.170.0/three.module.min.js';
+
+async function loadStl(url) {
+  const text = await (await fetch(url)).text();
+  const nums = [];
+  const re = /vertex\s+(\S+)\s+(\S+)\s+(\S+)/g;
+  let m;
+  while ((m = re.exec(text))) nums.push(+m[1], +m[3], -m[2]);      // CAD (x, y, z) -> view (x, z, -y): nose up
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(nums, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e11);
+const cam = new THREE.PerspectiveCamera(32, 1, 1, 2000);
+scene.add(new THREE.HemisphereLight(0xdfe8f0, 0x30363c, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(60, 80, 100); scene.add(sun);
+const pivot = new THREE.Group(); scene.add(pivot);
+const mat = new THREE.MeshStandardMaterial({ color: 0xc5ccd2, metalness: 0.2, roughness: 0.6, flatShading: true, side: THREE.DoubleSide });
+const names = ['bellyflop', 'catch'];
+const geos = await Promise.all(names.map((n) => loadStl('out/starship_' + n + '.stl')));
+geos.forEach((g, i) => { const mesh = new THREE.Mesh(g, mat); mesh.position.x = (i - 0.5) * 30; pivot.add(mesh); });
+document.getElementById('msg').textContent += '  삼각형 ' + geos.map((g) => g.attributes.position.count / 3).join(' / ');
+
+let yaw = 0.6, pitch = 0.18;
+function draw() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(w, h, false);
+  cam.aspect = w / h; cam.updateProjectionMatrix();
+  const R = 150;
+  cam.position.set(R * Math.sin(yaw) * Math.cos(pitch), R * Math.sin(pitch), R * Math.cos(yaw) * Math.cos(pitch));
+  cam.lookAt(0, 0, 0);
+  renderer.render(scene, cam);
+}
+let drag = null;
+canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  yaw -= (e.clientX - drag[0]) * 0.008; pitch = Math.max(-1.4, Math.min(1.4, pitch + (e.clientY - drag[1]) * 0.008));
+  drag = [e.clientX, e.clientY]; draw();
+});
+canvas.addEventListener('pointerup', () => { drag = null; });
+addEventListener('resize', draw);
+window.__view = { set(y, p) { yaw = y; pitch = p; draw(); return canvas.toDataURL('image/jpeg', 0.85); } };
+draw();
+</script>
+</html>

@@ -1,0 +1,20 @@
+# Videos: attached to the GitHub Releases, not kept in the repository
+*.mp4
+*.mov
+*.webm
+
+# Meshes and solver output: large, and rebuilt by the scripts in cad/
+*.msh
+cad/out/**/processor*/
+cad/out/**/postProcessing/
+
+# Logs and backups
+*.log
+log.*.txt
+*.FCBak
+
+# Local tool settings
+.claude/
+__pycache__/
+*.pyc
+node_modules/
