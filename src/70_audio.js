@@ -30,7 +30,7 @@ function createAudio(ctx) {
   // Repeated factory calls share one instance, and therefore one AudioContext.
   if (ctx.cache && ctx.cache.audio70) return ctx.cache.audio70;
 
-  const T = ctx.C.T;
+  let T = ctx.C.T;                 // event times of the vehicle on stage; see setTimeline()
   const lowTier = !!(ctx.quality && ctx.quality.tier === 'low');
   const TWO_PI = Math.PI * 2;
   const noop = function () {};
@@ -441,7 +441,10 @@ function createAudio(ctx) {
     }
   }
 
-  const api = { enable, disable, isEnabled: function () { return enabled; }, update };
+  // Follow another vehicle's timeline (it needs IGNITE, ENGINE_STAGGER, FLIP and CATCH).
+  function setTimeline(next) { T = next; }
+
+  const api = { enable, disable, isEnabled: function () { return enabled; }, update, setTimeline };
   if (ctx.cache) ctx.cache.audio70 = api;
   return api;
 }

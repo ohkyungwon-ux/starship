@@ -61,6 +61,29 @@ const C = {
     CUTOFF: 28.25,        // last engine off
     END: 40.0,
   },
+
+  // Chapter 1: the booster catch. It has a timeline of its own, so C.T above (which the CFD cases were cut from)
+  // stays as it is. Length and diameter are the published ones; the rest is chosen for the picture.
+  BOOSTER: {
+    length: 72.3,                    // local y from -36.15 (engine end) to +36.15 (top of the hot-stage ring)
+    radius: 4.5,
+    catchPinY: 25.5,                 // local y of the underside of the two catch points, under the side fins
+    // Grid fins, estimated: the older fins are reported as about 5 x 2.5 m and these as 50 % larger, read here as
+    // area (as most reports put it). Read as length it would be 7.5 x 3.75 m.
+    finSpan: 6.1, finWidth: 3.1,     // outboard, and across
+    engineY: -37.25,                 // local y of the nozzle exits
+    plumeMax: 74,                    // flame length (m) at full visual throttle
+    T: {
+      IGNITE: 5.0,          // first of the 13 engines lights
+      ENGINE_STAGGER: 0.14, // delay between the groups of engines
+      STARTUP_DUR: 1.0,
+      FLIP: 5.8,            // (sound only) the rush of air has given way to the engines
+      DOWN: 11.6,           // 13 engines -> the 3 in the centre
+      CATCH: 23.0,          // catch points touch the arms
+      CUTOFF: 23.9,
+      END: 30.0,
+    },
+  },
 };
 
 // Deterministic PRNG (mulberry32). ctx.rng(seed) returns a function () => [0,1).

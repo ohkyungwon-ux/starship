@@ -1,0 +1,173 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// 86_booster_panel.js — chapter 1's instrument panel.
+//
+//   createBoosterPanel(root, choreo, onSeek) -> { paint(pose), redraw() }
+//
+// Like the ship's panel, it only reports the animation's own values. It fills
+// `root` (an empty <aside class="tele">) and reuses that panel's styles.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function createBoosterPanel(root, choreo, onSeek) {
+  const B = C.BOOSTER, T = B.T, END = T.END, N = 600;
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#ccc';
+  const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const signed = (v, d) => { const s = Math.abs(v).toFixed(d); return Number(s) === 0 ? s : (v > 0 ? '+' : '−') + s; };
+
+  // geometry of the catch, from the same constants the models are built from
+  const armOpen = (p) => C.ARM.openDeg * (1 - p.arms);
+  const pinGap = (p) => p.pos.y + B.catchPinY * Math.sin(p.angle) - C.ARM_TOP_Y;
+
+  // ── the whole chapter, sampled once for the charts ──
+  const curve = {};
+  for (const k of ['alt', 'sink', 'lean', 'lit', 'arm', 'pin']) curve[k] = new Float32Array(N + 1);
+  {
+    const p = choreo.newPose();
+    for (let i = 0; i <= N; i++) {
+      choreo.sample(i / N * END, p);
+      curve.alt[i] = p.altitude; curve.sink[i] = -p.vel.y; curve.lean[i] = p.angle / DEG - 90; curve.lit[i] = p.lit;
+      curve.arm[i] = armOpen(p) / C.ARM.openDeg; curve.pin[i] = clamp(pinGap(p) / 60, 0, 1);
+    }
+  }
+
+  // ── building blocks ──
+  const charts = [];
+  const section = (title) => {
+    const s = el('section'), h = el('h3', '', title + ' '), state = el('span');
+    h.appendChild(state); s.appendChild(h); root.appendChild(s);
+    return { s, state };
+  };
+  const row = (s, label) => { const d = el('div', 'kv'), b = el('b', '', '–'); d.append(el('span', '', label), b); s.appendChild(d); return b; };
+  const chart = (s, lines, lo, hi) => { const d = el('div', 'chart'), cv = el('canvas'); d.append(cv, el('i')); s.appendChild(d); charts.push({ cv, lines, lo, hi }); };
+  const legend = (s, text) => s.appendChild(el('p', 'legend', text));
+
+  // ── sequence: press a step to go to it ──
+  const seq = section('제어 시퀀스');
+  const STEPS = [
+    [0, '무동력 하강', '그리드 핀으로 자세를 잡으며 낙하'],
+    [T.IGNITE, '13기 점화', '가운데 3기와 안쪽 고리 10기'],
+    [T.DOWN, '3기로 전환', '안쪽 고리 10기 정지'],
+    [13.5, '타워 쪽으로 이동', '바다 쪽에서 두 팔 사이로 들어감'],
+    [T.CATCH - 5.6, '팔 닫기', '핀 아래로 레일이 들어옴'],
+    [T.CATCH, '접촉', '두 핀의 받침이 레일에 닿음'],
+    [T.CUTOFF, '모두 정지', '팔에 실린 뒤'],
+  ];
+  const list = el('ol', 'seq'); seq.s.appendChild(list);
+  const items = STEPS.map(([at, name, why]) => {
+    const li = el('li'), b = el('button'); b.type = 'button';
+    b.append(el('time', '', at.toFixed(1) + 's'), el('b', '', name), el('small', '', why));
+    b.addEventListener('click', () => onSeek(at + 0.02));
+    li.appendChild(b); list.appendChild(li);
+    return li;
+  });
+
+  // ── engines ──
+  const eng = section('엔진');
+  const box = el('div', 'inset plan'), map = el('canvas');
+  map.setAttribute('role', 'img'); map.setAttribute('aria-label', '아래에서 본 엔진 33기의 배치. 켜진 엔진이 밝게 표시됩니다.');
+  box.append(map, el('span', '', '아래에서 본 모습')); eng.s.appendChild(box);
+  const rCentre = row(eng.s, '가운데 3기'), rMid = row(eng.s, '안쪽 고리 10기'), rGim = row(eng.s, '짐벌 꺾임각');
+  chart(eng.s, [['lit', '--flame']], 0, 14);
+  legend(eng.s, '켜진 엔진 수, 0–14기. 바깥 고리 20기는 착륙에 쓰지 않습니다.');
+
+  // ── fins ──
+  const fin = section('그리드 핀');
+  const rFin = ['핀 1 (팔 쪽)', '핀 2 (팔 쪽)', '핀 3 (바다 쪽)'].map((n) => row(fin.s, n));
+
+  // ── tower ──
+  const tow = section('포획탑');
+  const rArm = row(tow.s, '팔 벌림각 (좌 · 우)'), rPin = row(tow.s, '받침 아랫면 − 레일 윗면'), rOff = row(tow.s, '포획점까지 수평 거리');
+  chart(tow.s, [['pin', '--flame'], ['arm', '--steel']], 0, 1);
+  const lg = el('p', 'legend'); lg.append(el('u', '', '팔 벌림각 0–' + C.ARM.openDeg + '°'), el('u', 'k-flame', '받침–레일 높이차 0–60 m')); tow.s.appendChild(lg);
+
+  // ── attitude and speed ──
+  const flt = section('자세와 속도');
+  const rAlt = row(flt.s, '고도 (노즐 끝)'); chart(flt.s, [['alt', '--steel']], 0, 2000);
+  const rSink = row(flt.s, '낙하 속도'); chart(flt.s, [['sink', '--flame']], -10, 220);
+  const rLean = row(flt.s, '기울기 (수직 기준)'); chart(flt.s, [['lean', '--cool']], -20, 20);
+
+  // ── figures ──
+  const ref = section('제원');
+  const dl = el('dl', 'spec');
+  [['항목', '공개값', '이 장면'], ['길이', '72.3 m', B.length + ' m'], ['지름', '9 m', 2 * B.radius + ' m'], ['엔진', '33', '33'], ['그리드 핀', '3', '3'], ['핀 크기 *', '–', B.finSpan + ' × ' + B.finWidth + ' m'],
+    ['착륙 연소 *', '–', '13 → 3기'], ['받침 높이 (바닥 기준) *', '–', (B.length / 2 + B.catchPinY).toFixed(1) + ' m']].forEach((r, i) => {
+    dl.append(el('dt', i ? '' : 'hd', r[0]), el('dd', i ? '' : 'hd', r[1]), el('dd', i ? '' : 'hd', r[2]));
+  });
+  ref.s.appendChild(dl);
+  legend(ref.s, '* 표는 공개된 수치를 찾지 못해 연출로 정한 값입니다. 핀 크기는 이전 세대(약 5 × 2.5 m)보다 넓이가 50% 크다고 보고 추정했습니다.');
+  root.appendChild(el('p', 'note', '그래프는 0–' + END + '초 전체이고 흰 선이 지금입니다. 점화 시각, 고도, 속도, 기울기는 모두 연출값이며 실제 비행 자료가 아닙니다.'));
+
+  // ── drawing ──
+  function surface(cv) {
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return null;
+    const d = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.round(w * d); cv.height = Math.round(h * d);
+    const g = cv.getContext('2d');
+    g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
+    return { g, w, h };
+  }
+  function drawCharts() {
+    let ok = true;
+    for (const c of charts) {
+      const s = surface(c.cv);
+      if (!s) { ok = false; continue; }
+      const { g, w, h } = s, Y = (v) => h - 3 - (clamp(v, c.lo, c.hi) - c.lo) / (c.hi - c.lo) * (h - 6);
+      g.strokeStyle = css('--line'); g.lineWidth = 1;
+      choreo.phases.forEach((ph) => { if (!ph.t) return; const x = Math.round(ph.t / END * w) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); });
+      if (c.lo < 0) { g.setLineDash([2, 3]); g.beginPath(); g.moveTo(0, Y(0)); g.lineTo(w, Y(0)); g.stroke(); g.setLineDash([]); }
+      for (const [key, color] of c.lines) {
+        g.strokeStyle = css(color); g.lineWidth = 1.5; g.beginPath();
+        for (let i = 0; i <= N; i += 2) { const x = i / N * w, y = Y(curve[key][i]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+        g.stroke();
+      }
+    }
+    return ok;
+  }
+  let mapKey = '';
+  function drawMap(p) {
+    const key = [map.clientWidth, ...p.throttle.map((v) => v.toFixed(2)), ...p.mid.map((v) => v.toFixed(2))].join();
+    if (key === mapKey) return;
+    const s = surface(map);
+    if (!s) return;
+    mapKey = key;
+    const { g, w, h } = s, k = (h - 14) / 9.6, flame = css('--flame'), line = css('--muted');
+    g.translate(w / 2, h / 2);
+    g.strokeStyle = line; g.lineWidth = 1; g.beginPath(); g.arc(0, 0, 4.5 * k, 0, 6.2832); g.stroke();
+    const dot = (n, r, off, level) => {
+      for (let i = 0; i < n; i++) {
+        const a = (i / n + off) * 6.2832, v = level(i);
+        g.beginPath(); g.arc(r * k * Math.cos(a), r * k * Math.sin(a), 0.56 * k, 0, 6.2832);
+        g.globalAlpha = 1; g.strokeStyle = line; g.stroke();
+        if (v > 0.005) { g.globalAlpha = 0.35 + 0.65 * v; g.fillStyle = flame; g.fill(); }
+      }
+      g.globalAlpha = 1;
+    };
+    dot(3, 0.95, 0.5, (i) => p.throttle[i]);
+    dot(10, 2.42, 0.05, (i) => p.mid[Math.floor(i / 3)]);
+    dot(20, 3.86, 0, () => 0);
+  }
+
+  let drawn = false, now = -1;
+  function paint(p) {
+    if (!drawn) drawn = drawCharts();
+    const t = p.t, pct = (v) => (v > 0.005 ? '연소 ' + Math.round(v * 100) + '%' : t < T.IGNITE + 1 ? '대기' : '정지');
+    root.style.setProperty('--ph', (t / END * 100).toFixed(2) + '%');
+    let k = 0;
+    for (let i = 0; i < STEPS.length; i++) if (t >= STEPS[i][0]) k = i;
+    if (k !== now) { now = k; items.forEach((li, i) => { li.classList.toggle('is-now', i === k); li.classList.toggle('is-done', i < k); }); }
+    put(seq.state, STEPS[k][1]);
+    put(eng.state, p.lit ? p.lit + '기 연소' : t < T.IGNITE ? '점화 전' : '정지');
+    drawMap(p);
+    put(rCentre, pct(Math.max(...p.throttle))); put(rMid, pct(Math.max(...p.mid))); put(rGim, signed(p.gimbal / DEG, 1) + '°');
+    put(fin.state, t < 12 ? '자세 제어' : t < 17.5 ? '움직임 줄임' : '수평 고정');
+    rFin.forEach((r, i) => put(r, signed(p.fins[i] / DEG, 1) + '°'));
+    const open = armOpen(p), gap = pinGap(p);
+    put(tow.state, t >= T.CATCH ? '하중 지지' : p.arms > 0.98 ? '닫힘 · 접촉 대기' : p.arms > 0.02 ? '닫는 중' : '개방 대기');
+    put(rArm, open.toFixed(1) + '° · ' + open.toFixed(1) + '°');
+    put(rPin, t >= T.CATCH ? '0.0 m · 닿음' : signed(gap, 1) + ' m');
+    put(rOff, Math.abs(p.pos.x - C.CATCH.x).toFixed(1) + ' m');
+    put(rAlt, Math.round(p.altitude) + ' m'); put(rSink, signed(-p.vel.y, 1).replace('+', '') + ' m/s'); put(rLean, signed(p.angle / DEG - 90, 1) + '°');
+  }
+  return { paint, redraw() { drawn = false; mapKey = ''; } };
+}
