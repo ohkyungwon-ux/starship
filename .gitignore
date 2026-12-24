@@ -1,7 +1,8 @@
-# Videos: attached to the GitHub Releases, not kept in the repository
+# Videos: rebuilt with tools/record.js, not kept in the repository
 *.mp4
 *.mov
 *.webm
+shots/
 
 # Meshes and solver output: large, and rebuilt by the scripts in cad/
 *.msh

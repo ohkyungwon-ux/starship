@@ -1,14 +1,17 @@
 // Records the frames of the video with a windowless Chrome, driven over the DevTools protocol (no extra packages).
+//   node tools/record.js film      -> /index.html, all five chapters through video/record_cine.js, frames f_00000.jpg ...
+//   node tools/record.js sound     -> its sound through video/record_audio.js, film_audio.wav
 //   node tools/record.js part1     -> /video/process.html, frames p1_00000.jpg ...
-//   node tools/record.js part2     -> /index.html (the cinematic) through video/record_cine.js, frames p2_00000.jpg ...
+//   node tools/record.js part2     -> /index.html, the ship catch alone, frames p2_00000.jpg ...
 // The local server must be running (node tools/serve.js 5174); it stores the posted frames in SHOT_DIR
-// (default: <temp>/cine-shots). Needs Node 22+ for the built-in WebSocket.
+// (default: <temp>/cine-shots). Needs Node 22+ for the built-in WebSocket. CHROME names the browser; ANGLE its graphics
+// backend (d3d11 on Windows; swiftshader draws without a GPU, at several seconds a frame). FRAMES=100-200 draws a part.
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const part = process.argv[2] || 'part1';
+const part = process.argv[2] || 'film';
 const BASE = process.env.CINE_URL || 'http://localhost:5174';
 const PORT = Number(process.env.CDP_PORT || 9333);
 const CHROME = process.env.CHROME || [
@@ -16,18 +19,22 @@ const CHROME = process.env.CHROME || [
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
 ].find((p) => fs.existsSync(p));
 
+const PAGE_READY = '!!window.__cine && !document.getElementById("stage").classList.contains("is-loading")';
+const page = (file, call) => ({
+  url: BASE + '/index.html', ready: PAGE_READY,
+  start: `import("/video/${file}").then((m) => { window.__rc = m; window.__job = m.${call}; }); true`,
+  state: 'JSON.stringify(window.__rc ? __rc.state : { recording: true, done: 0, total: 0, error: null })',
+});
+const range = /^(\d+)-(\d+)$/.exec(process.env.FRAMES || '');      // last frame not included
 const JOBS = {
+  film: page('record_cine.js', range ? `recordFilm({ list: Array.from({ length: ${range[2] - range[1]} }, (_, i) => ${Number(range[1])} + i) })` : 'recordFilm()'),
+  sound: page('record_audio.js', 'recordFilm()'),
+  part2: page('record_cine.js', 'record()'),
   part1: {
     url: BASE + '/video/process.html',
     ready: 'window.__proc ? (__proc.state.error || __proc.state.ready) : false',
     start: 'window.__job = __proc.record(); true',
     state: 'JSON.stringify(__proc.state)',
-  },
-  part2: {
-    url: BASE + '/index.html',
-    ready: '!!window.__cine && !document.getElementById("stage").classList.contains("is-loading")',
-    start: 'import("/video/record_cine.js").then((m) => { window.__rc = m; window.__job = m.record(); }); true',
-    state: 'JSON.stringify(window.__rc ? __rc.state : { recording: true, done: 0, total: 0, error: null })',
   },
 };
 
@@ -41,7 +48,7 @@ async function main() {
   const chrome = spawn(CHROME, [
     '--headless=new', '--remote-debugging-port=' + PORT, '--user-data-dir=' + profile, '--window-size=1920,1080',
     '--no-first-run', '--no-default-browser-check', '--mute-audio', '--hide-scrollbars',
-    '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--enable-unsafe-swiftshader',
+    '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=' + (process.env.ANGLE || (process.platform === 'win32' ? 'd3d11' : 'default')), ...(process.getuid && process.getuid() === 0 ? ['--no-sandbox'] : []), '--enable-unsafe-swiftshader',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank',
   ], { stdio: 'ignore' });
   const stop = () => {
@@ -89,7 +96,7 @@ async function main() {
       if (s.done !== last) { last = s.done; console.log(`${((Date.now() - t0) / 1000).toFixed(0)} s  ${s.done} / ${s.total}` + (s.size ? '  canvas ' + s.size.join('x') : '')); }
       if (s.error) throw new Error('recording failed: ' + s.error);
       if (!s.recording && s.total > 0 && s.done >= s.total) break;
-      if (Date.now() - t0 > 40 * 60 * 1000) throw new Error('timed out');
+      if (Date.now() - t0 > 10 * 3600 * 1000) throw new Error('timed out');
     }
     if (errors.length) console.log('page errors:', errors.slice(0, 5).join(' | '));
     console.log('done in', ((Date.now() - t0) / 1000).toFixed(0), 's');

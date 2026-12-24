@@ -32,7 +32,7 @@
 | `tests/` | 다섯 장의 궤적과 시각 검사 (5장이 CFD에 쓴 궤적과 같은지 포함) |
 | `docs/` | 장면 설계, 근거, 부스터 크기 분석 |
 
-영상 파일(`.mp4`)은 용량 때문에 저장소에 넣지 않고 **Releases**에 첨부했습니다.
+영상 파일(`.mp4`)은 용량 때문에 저장소에 넣지 않습니다. 아래 "영상 만들기"로 다시 만들 수 있습니다.
 
 ## 실행
 
@@ -45,6 +45,19 @@ node --test tests/*.test.js     # 궤적 검사
 화면 아래의 장 버튼이나 `[`, `]` 키로 장을 오갑니다. "처음부터 재생"은 발사부터 다섯 장을 이어서 재생합니다(장면 사이 자막 포함 약 3분 15초).
 
 `cfd_viewer.html`은 three.js를 CDN에서 불러오므로 인터넷 연결이 필요합니다.
+
+## 영상 만들기
+
+다섯 장 전체를 1920×1080, 30fps, 3분 24초(6,123프레임)로 녹화합니다. Node 22 이상, Chrome 또는 Edge, ffmpeg가 필요합니다.
+
+```bash
+SHOT_DIR=shots node tools/serve.js 5174     # 켜 둔 채로 다른 창에서 아래를 실행
+node tools/record.js film                   # 그림: shots/f_00000.jpg ...
+node tools/record.js sound                  # 소리: shots/film_audio.wav
+ffmpeg -framerate 30 -i shots/f_%05d.jpg -i shots/film_audio.wav -c:v libx264 -crf 20 -preset slow -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart starship_flight16.mp4
+```
+
+순서와 장면 사이 자막은 `video/film.js`에 있습니다. GPU가 없으면 `ANGLE=swiftshader`로 그릴 수 있지만 몇 시간이 걸립니다. 브라우저 위치는 `CHROME`으로 지정합니다.
 
 ## CFD 작업 순서
 
