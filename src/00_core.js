@@ -30,7 +30,7 @@ const C = {
   },
 
   TOWER_A: { x: 0, z: 0, height: 146, width: 12 },
-  TOWER_B: { x: 192, z: -285, height: 146, width: 12, armTopY: 42 },
+  TOWER_B: { x: 192, z: -285, height: 146, width: 12, armTopY: 130.55 },   // the second catch tower, where the booster is caught
   CATCH: { x: 26.6, y: 118.6, z: 0 },   // ship body-centre position once it hangs on the arms
   ARM_TOP_Y: 130.55,                    // = CATCH.y + SHIP.catchPinY : top surface of the arm landing rails
   ARM: { length: 38, closedInnerZ: 5.0, openDeg: 24 },
@@ -60,6 +60,38 @@ const C = {
     SINGLE_OFF: 10.8,     // seconds after IGNITE at which the lone centre engine shuts down
     CUTOFF: 28.25,        // last engine off
     END: 40.0,
+  },
+
+  // Chapters 1 to 4 have timelines of their own, so C.T above (which the CFD cases were cut from) stays as it is.
+  //
+  // The booster. Length (engines included) and diameter are the published ones. The fins were measured on a photo of a
+  // V3 booster (docs/dimensions.md): an octagon of about 3.8 x 3.4 m, which agrees with another public photo survey.
+  BOOSTER: {
+    length: 72.3,                    // local y from -36.15 (outer nozzle exits) to +36.15 (top of the hot-stage truss)
+    radius: 4.5,
+    hullTopY: 32.15,                 // the open truss takes the top 4 m
+    skirtY: -33.4,                   // bottom edge of the aft skirt; the engines hang 2.75 m below it
+    finY: 29.2, finSpan: 3.8, finWidth: 3.4, finDepth: 0.5,     // height, outboard, across, through
+    catchPinY: 28.7,                 // local y of the underside of the two catch pins, under the side fins
+    engineY: -36.15,                 // local y of the nozzle exits
+    plumeMax: 74,                    // flame length (m) at full visual throttle, 13 engines
+    // SpaceX's own times: landing burn at T+6:04, catch at T+6:29. The rest is chosen for the picture.
+    T: {
+      IGNITE: 5.0,          // first of the 13 engines lights
+      ENGINE_STAGGER: 0.14, // delay between the groups of engines
+      STARTUP_DUR: 1.0,
+      FLIP: 5.8,            // (sound only) the rush of air has given way to the engines
+      DOWN: 12.6,           // 13 engines -> the 3 in the centre
+      CATCH: 30.0,          // catch pins touch the arms
+      CUTOFF: 30.9,
+      END: 37.0,
+    },
+  },
+  STACK_Y: 62.2,                     // ship centre above booster centre, stacked
+  FLIGHT: {                          // 07_flight_choreo.js; CATCH far away = never (it only triggers sounds)
+    LAUNCH: { IGNITE: 3.0, ENGINE_STAGGER: 0.25, STARTUP_DUR: 1.0, FLIP: -1, LIFTOFF: 6.0, CATCH: 1e6, CUTOFF: 36.0, END: 36.0 },
+    STAGING: { MECO: 6.0, IGNITE: 8.0, ENGINE_STAGGER: 0.12, STARTUP_DUR: 0.6, FLIP: -1, SEP: 8.8, BOOSTBACK: 13.0, CATCH: 1e6, CUTOFF: 32.0, END: 32.0 },
+    ENTRY: { IGNITE: 1.0, ENGINE_STAGGER: 0, STARTUP_DUR: 0.6, FLIP: -1, DEPLOY: 8.0, DEORBIT: 16.0, ENTRY: 23.0, CATCH: 1e6, CUTOFF: 22.0, END: 38.0 },
   },
 };
 

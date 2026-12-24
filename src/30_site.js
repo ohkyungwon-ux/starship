@@ -958,27 +958,22 @@ function createSite(ctx) {
   world.pop();
   world.pop();
 
-  const armGroups = [];                                // [+Z arm, -Z arm]
-  for (let side = 1; side >= -1; side -= 2) {
+  const makeArms = (tower, topY, tag) => [1, -1].map((side) => {      // [+Z arm, -Z arm]
     const g = new THREE.Group();
-    g.name = side > 0 ? 'site:arm+z' : 'site:arm-z';
-    g.position.set(TA.x + HINGE_X, C.ARM_TOP_Y, TA.z + side * ARM_Z);
+    g.name = 'site:' + tag + (side > 0 ? ':arm+z' : ':arm-z');
+    g.position.set(tower.x + HINGE_X, topY, tower.z + side * ARM_Z);
     const b = makeBatch(g, g.name);
     buildArm(b, side, HQ);
     b.build();
     group.add(g);
-    armGroups.push(g);
-  }
+    return g;
+  });
+  const armsA = makeArms(TA, C.ARM_TOP_Y, 'A'), armsB = makeArms(TB, TB.armTopY, 'B');
 
-  // pad B: the same tower (without the service arm), its arms parked low and open (baked in: they never move)
+  // pad B: the same tower (without the service arm), with arms of its own at the same height
   world.push(mAt(TB.x, 0, TB.z, 0));
   buildTower(world, TB.armTopY, HQ, false, beaconB);
   buildCarriage(world, TB.armTopY, HQ);
-  for (let side = 1; side >= -1; side -= 2) {
-    world.push(mAt(HINGE_X, TB.armTopY, side * ARM_Z, -side * OPEN_RAD));
-    buildArm(world, side, false);
-    world.pop();
-  }
   world.push(mAt(MOUNT_DX, 0, MOUNT_DZ, 0));
   buildMount(world, HQ);
   world.pop();
@@ -1028,12 +1023,15 @@ function createSite(ctx) {
   // ── interface ─────────────────────────────────────────────────────────────
   // 0 = open (each arm swung outward by C.ARM.openDeg about its hinge), 1 = closed (parallel to X).
   // The angle is linear in closed01, so the easing authored in the choreography is kept as it is.
-  function setArms(closed01) {
+  function setArms(closedA, closedB) {
+    swing(armsA, closedA); swing(armsB, closedB);
+  }
+  function swing(arms, closed01) {
     let c = +closed01;
     if (!(c > 0)) c = 0; else if (c > 1) c = 1;
     const a = OPEN_RAD * (1 - c);
-    armGroups[0].rotation.y = -a;                      // +Z arm swings toward +Z
-    armGroups[1].rotation.y = a;                       // -Z arm swings toward -Z
+    arms[0].rotation.y = -a;                           // +Z arm swings toward +Z
+    arms[1].rotation.y = a;                            // -Z arm swings toward -Z
   }
 
   const _cam = new THREE.Vector3(), _bp = new THREE.Vector3();
@@ -1062,7 +1060,7 @@ function createSite(ctx) {
     }
   }
 
-  setArms(0);
+  setArms(0, 0);
   update(null);
 
   return { group, setArms, update };

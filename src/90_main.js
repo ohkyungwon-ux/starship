@@ -69,10 +69,59 @@ async function boot() {
   const ground = safe('ground', () => createGround(ctx), { group: grp(), update() {} });
   const site = safe('site', () => createSite(ctx), { group: grp(), setArms() {}, update() {} });
   const ship = safe('ship', () => createShip(ctx), null) || stubShip();
-  const fx = safe('fx', () => createFX(ctx), { world: grp(), createPlume: stubPlume, update() {} });
+  const fx = safe('fx', () => createFX(ctx), { world: grp(), createPlume: stubPlume, update() {}, hide() {} });
   const plume = safe('plume', () => fx.createPlume(ship), null) || stubPlume();
   const post = safe('post', () => createPost(ctx), fallbackPost);
-  const audio = safe('audio', () => createAudio(ctx), { enable() {}, disable() {}, isEnabled: () => false, update() {} });
+  const audio = safe('audio', () => createAudio(ctx), { enable() {}, disable() {}, isEnabled: () => false, update() {}, setTimeline() {} });
+
+  // the booster and its catch at tower B, on a timeline of its own (06_booster_choreo.js)
+  const BT = C.BOOSTER.T;
+  const boosterChoreo = createBoosterChoreo(ctx);
+  const booster = safe('booster', () => createBooster(ctx), null) || {
+    group: grp(), setFins() {}, setGlow() {}, nozzleRadius: 0.6, engineAnchors: ship.engineAnchors, midAnchors: null, outerAnchors: null,
+  };
+  const boosterFx = safe('booster fx', () => createFX(ctx, {
+    choreo: boosterChoreo, T: BT, home: new THREE.Vector3(C.TOWER_B.x + C.CATCH.x, C.TOWER_B.armTopY - C.BOOSTER.catchPinY, C.TOWER_B.z),
+    mount: { x: C.TOWER_B.x + C.MOUNT.x, z: C.TOWER_B.z, topY: C.MOUNT.topY, radius: C.MOUNT.radius },
+    engineY: C.BOOSTER.engineY, plumeMax: C.BOOSTER.plumeMax, vents: [[4.7, 30, 0], [4.7, -27, 1.5]], haze: 1.6, light: fx.light,
+  }), { world: grp(), createPlume: stubPlume, update() {}, hide() {} });
+  // The centre engines burn as one plume, the ring of ten as four more (three jets each, the last one alone),
+  // all drawing together on the hull's axis as they leave the vehicle.
+  const jetPlume = (from, anchors, gain) => {
+    const pl = from.createPlume({ engineAnchors: anchors, nozzleRadius: booster.nozzleRadius }, { mid: [0, 0], gain });
+    booster.group.add(pl.group); return pl;
+  };
+  const ringOf3 = (list, k) => [0, 1, 2].map((j) => list[Math.min(list.length - 1, 3 * k + j)]);
+  const boosterPlumes = safe('booster plume', () => {
+    const list = [jetPlume(boosterFx, booster.engineAnchors, 0.75)];
+    for (let k = 0; booster.midAnchors && k < 4; k++) list.push(jetPlume(boosterFx, ringOf3(booster.midAnchors, k), k < 3 ? 0.3 : 0.1));
+    return list;
+  }, []);
+
+  // the launch: all 33 engines, in twelve such plumes, and a cloud off mount A
+  const LT = C.FLIGHT.LAUNCH, launchChoreo = createLaunchChoreo();
+  const launchFx = safe('launch fx', () => createFX(ctx, {
+    choreo: launchChoreo, T: LT, engineY: C.BOOSTER.engineY, plumeMax: 125, haze: 2.4, light: fx.light, pad: { from: LT.IGNITE, to: LT.LIFTOFF + 7, power: 2.1 },
+  }), { world: grp(), createPlume: stubPlume, update() {}, hide() {} });
+  if (launchFx.world.userData) launchFx.world.userData.engineLightPeak = 4.5e4;
+  const launchPlumes = safe('launch plume', () => {
+    const list = [[jetPlume(launchFx, booster.engineAnchors, 0.5), 0]];
+    for (let k = 0; booster.midAnchors && k < 4; k++) list.push([jetPlume(launchFx, ringOf3(booster.midAnchors, k), k < 3 ? 0.22 : 0.08), 1]);
+    for (let k = 0; booster.outerAnchors && k < 7; k++) list.push([jetPlume(launchFx, ringOf3(booster.outerAnchors, k), k < 6 ? 0.2 : 0.13), 2]);
+    return list;
+  }, []);
+
+  // chapters 2 and 4: far above the site (47_space.js)
+  const space = safe('space', () => createSpace(ctx), { world: grp(), update() {} });
+  const noFlame = { group: grp(), set() {} };
+  const vacBooster = safe('vacuum plume', () => createVacuumPlume(ctx, 4.6, 190, [0.75, 0.62, 1.1]), noFlame);
+  const vacShip = safe('vacuum plume', () => createVacuumPlume(ctx, 3.6, 150, [0.55, 0.62, 1.2]), noFlame);
+  const vacOne = safe('vacuum plume', () => createVacuumPlume(ctx, 0.75, 90, [0.6, 0.65, 1.2]), noFlame);
+  vacBooster.group.position.y = C.BOOSTER.engineY; booster.group.add(vacBooster.group);
+  vacShip.group.position.y = C.SHIP.engineY; ship.group.add(vacShip.group);
+  vacOne.group.position.copy(ship.engineAnchors[0]); ship.group.add(vacOne.group);
+  const plasma = safe('plasma', () => createPlasma(ctx), noFlame), payload = safe('payload', () => createPayload(ctx), noFlame);
+  ship.group.add(plasma.group, payload.group);
 
   // image-based light: the sky dome, captured once
   try {
@@ -84,7 +133,8 @@ async function boot() {
     pmrem.dispose();
   } catch (e) { console.error('[cine] environment light failed:', e); problems.push('environment'); }
 
-  scene.add(sky.mesh, ground.group, site.group, ship.group, fx.world);
+  scene.add(sky.mesh, space.world, ground.group, site.group, ship.group, fx.world, booster.group, boosterFx.world, launchFx.world);
+  space.world.visible = false;
   ship.group.add(plume.group);
 
   // the earlier exposures, for the multi-exposure composite (the live vehicle is the fifteenth)
@@ -104,6 +154,89 @@ async function boot() {
 
   const cams = createCameras(ctx, choreo);
 
+  // ── the five chapters, in the order of the flight ─────────────────────────
+  // Each has its own timeline, cameras and captions; the vehicles, site, sky, sound and controls are shared.
+  // `choreo`, `cams`, `pose` and END below belong to the ship's catch, `ch` is whichever chapter is on screen.
+  // clock: seconds after liftoff at a moment of the chapter (SpaceX's published times); card: what the screen says before it.
+  const pose = choreo.newPose();
+  const stagingChoreo = createStagingChoreo(), entryChoreo = createEntryChoreo();
+  const G_STACK = 'M17 1 C18.6 3 19 5 19 7 L19 33 L15 33 L15 7 C15 5 15.4 3 17 1 Z';
+  const G_BOOSTER = 'M14.5 3 L19.5 3 L19.5 31 L14.5 31 Z M12 6 L14.5 6 L14.5 7.2 L12 7.2 Z M19.5 6 L22 6 L22 7.2 L19.5 7.2 Z';
+  const G_SHIP = 'M17 4 C19.4 7 20 9.5 20 12 L20 27 L14 27 L14 12 C14 9.5 14.6 7 17 4 Z';
+  const km = (v) => (v / 1000).toFixed(v < 1e5 ? 1 : 0) + ' km', kms = (v) => (v < 1000 ? Math.round(v) + ' m/s' : (v / 1000).toFixed(2) + ' km/s');
+  const deg = (v) => Math.round(v / DEG) + '°';
+  const LA = launchChoreo.assumed, LP = launchChoreo.published;
+  const chapter = (id, choreo, cameras, T, rest) => ({ id, choreo, T, cams: cameras ? createCameras(ctx, choreo, cameras) : cams, pose: cameras ? choreo.newPose() : pose, end: choreo.duration, clock: choreo.clock, ...rest });
+  const CH = {
+    launch: chapter('launch', launchChoreo, LAUNCH_CAMERAS, LT, {
+      sub: '1장 · 1번 타워에서 발사, 속도는 계산값', glyph: G_STACK,
+      captions: {
+        count: ['발사 준비', '부스터 위에 우주선을 얹은 124.4 m 통합 발사체입니다.'],
+        ignition: ['점화', '부스터 엔진 서른세 기가 가운데부터 켜집니다.'],
+        liftoff: ['이륙', '벌린 두 팔 사이로 타워를 벗어납니다.'],
+        climb: ['상승', '바다 쪽으로 조금씩 기울입니다.'],
+        away: ['구름 속으로', '58초쯤 공기 압력이 가장 큰 구간을 지납니다.'],
+      },
+      panel: {
+        steps: [[0, '발사 준비', '33기 점화 전'], [LT.IGNITE, '점화', '가운데 3기, 안쪽 10기, 바깥 20기'], [LT.LIFTOFF, '이륙', '33기 모두 연소'], [16, '기울이기', '바다 쪽으로'], [29, '구름 속으로', '고도 1.5 km 위']],
+        rows: [['고도 (노즐 끝)', (p) => (p.altitude < 1000 ? Math.round(p.altitude) + ' m' : km(p.altitude))], ['속도', (p) => kms(p.speed)], ['기울기 (수직 기준)', (p) => (90 - p.angle / DEG).toFixed(1) + '°'],
+          ['엔진', (p) => p.lit + '기'], ['질량', (p) => Math.round(launchChoreo.massAt(p.t) / 1000).toLocaleString() + ' t'], ['추력 대 무게', (p) => (p.lit < 33 ? '–' : (LP.thrust / 9.81 / launchChoreo.massAt(p.t)).toFixed(2))]],
+        note: '속도와 고도는 공개된 추력 8,240 tf와 추진제 3,650 + 1,600 t으로 계산했습니다. 빈 무게와 화물 ' + LA.dry / 1000 + ' t, 비추력 ' + LA.isp + '초, 항력 계수 ' + LA.cd + '는 가정값이고, 기울이는 각도는 정해 둔 것입니다.',
+      },
+    }),
+    staging: chapter('staging', stagingChoreo, STAGING_CAMERAS, C.FLIGHT.STAGING, {
+      space: true, sub: '2장 · 단 분리, 움직임은 연출값', glyph: G_BOOSTER, card: ['이륙 2분 12초 뒤', '하늘이 검어지는 높이에서 두 단이 갈라집니다.'],
+      captions: {
+        ascent: ['상승 끝 무렵', '엔진 서른세 기로 우주 가까이 올라왔습니다.'],
+        meco: ['부스터 감속', '가운데 세 기만 남기고 끕니다.'],
+        hot: ['핫스테이징', '붙어 있는 채로 우주선 엔진 여섯 기를 켜고 갈라섭니다.'],
+        flip: ['부스터 뒤집기', '우주선의 배기에 밀리며 몸을 돌립니다.'],
+        boostback: ['되돌아가기 연소', '엔진 열세 기로 발사장 쪽으로 방향을 바꿉니다.'],
+      },
+      panel: {
+        steps: [[0, '상승', '33기 연소'], [C.FLIGHT.STAGING.MECO, '부스터 엔진 정지', '가운데 3기만 남김'], [C.FLIGHT.STAGING.IGNITE, '핫스테이징', '우주선 6기 점화'], [C.FLIGHT.STAGING.SEP, '분리', '두 단이 벌어짐'], [C.FLIGHT.STAGING.BOOSTBACK, '되돌아가기 연소', '부스터 13기']],
+        rows: [['고도', (p) => km(p.altitude)], ['부스터 속도', (p) => kms(p.speed)], ['부스터 방향 (수평 기준)', (p) => deg(p.angle)], ['부스터 엔진', (p) => p.lit + '기'], ['우주선 엔진', (p) => (p.ship.vac > 0.01 ? '6기' : '정지')],
+          ['두 단 사이', (p) => { const d = Math.max(0, Math.hypot(p.ship.pos.x - p.pos.x, p.ship.pos.y - p.pos.y) - C.STACK_Y); return d < 1000 ? Math.round(d) + ' m' : km(d); }]],
+        note: '핫스테이징(T+2:20)과 되돌아가기 연소(T+2:25)의 시각은 SpaceX가 공개한 값입니다. 고도, 속도, 도는 방향과 빠르기는 연출값입니다.',
+      },
+    }),
+    booster: chapter('booster', boosterChoreo, BOOSTER_CAMERAS, BT, {
+      sub: '3장 · 2번 타워의 부스터 포획, 움직임은 연출값', glyph: G_BOOSTER, card: ['이륙 6분 뒤', '부스터가 발사장으로 돌아옵니다. 이번에는 2번 타워입니다.'],
+      captions: {
+        glide: ['부스터 귀환', '엔진을 끈 채, 그리드 핀 세 장으로 자세를 잡으며 떨어집니다.'],
+        brake: ['착륙 연소', '엔진 열세 기를 켜서 빠르게 속도를 줄입니다.'],
+        approach: ['타워 접근', '가운데 세 기만 남기고, 두 팔 사이로 옮겨 갑니다.'],
+        touch: ['부스터 포획', '그리드 핀 아래의 받침이 2번 타워의 두 팔에 걸립니다.'],
+        held: ['첫 번째 포획 완료', '이륙 6분 29초 뒤. 우주선은 아직 올라가는 중입니다.'],
+      },
+    }),
+    entry: chapter('entry', entryChoreo, ENTRY_CAMERAS, C.FLIGHT.ENTRY, {
+      space: true, sub: '4장 · 22시간을 네 장면으로 줄임, 움직임은 연출값', glyph: G_SHIP, card: ['그동안 우주선은', '궤도에 올라 위성을 내려놓고 하루 가까이 돕니다.'],
+      captions: {
+        insert: ['궤도 진입 연소', '엔진 한 기를 다시 켜서 궤도에 오릅니다.'],
+        deploy: ['위성 배치', '스타링크 V3 스물네 기를 하나씩 내보냅니다.'],
+        deorbit: ['궤도 이탈 연소', '꼬리를 앞으로 돌리고 10초쯤 속도를 줄입니다.'],
+        entry: ['대기권 재진입', '배의 타일을 앞으로 하고 공기 속으로 들어갑니다.'],
+        plasma: ['플라스마', '달아오른 공기가 기체를 감쌉니다.'],
+      },
+      panel: {
+        steps: [[0, '궤도 진입 연소', '1기, 약 20초'], [C.FLIGHT.ENTRY.DEPLOY, '위성 배치', '24기, 약 40분'], [C.FLIGHT.ENTRY.DEORBIT, '궤도 이탈 연소', '1기, 약 10초'], [C.FLIGHT.ENTRY.ENTRY, '재진입', '받음각을 크게'], [26.5, '플라스마', '가장 뜨거운 구간']],
+        rows: [['고도', (p) => km(p.altitude)], ['속도', (p) => kms(p.speed)], ['기수 방향 (수평 기준)', (p) => deg(p.angle)], ['엔진', (p) => p.lit + '기'], ['내보낸 위성', (p) => Math.round(clamp(p.t >= C.FLIGHT.ENTRY.DEORBIT ? 24 : p.deploy < 0 ? 0 : Math.ceil(p.deploy * 3), 0, 24)) + '기'],
+          ['빨리 감기', (p) => '×' + Math.round((entryChoreo.clock(p.t + 0.001) - entryChoreo.clock(p.t)) * 1000)]],
+        note: '네 사건의 시각은 SpaceX가 공개한 값이고 화면은 그 안에서 빨리 감습니다. 고도, 속도, 자세, 빛은 연출값이며, 위성과 배출구는 단순한 모양입니다.',
+      },
+    }),
+    ship: chapter('ship', choreo, null, C.T, {
+      sub: '5장 · 다중 노출 사진 한 장을 3D로 다시 세운 재현 영상', glyph: G_SHIP, card: ['이륙 22시간 31분 뒤', '발사했던 1번 타워로 우주선이 돌아옵니다.'],
+      clock: (t) => 22 * 3600 + 31 * 60 + 51 + t - C.T.IGNITE, captions: null,                       // landing burn at T+22:31:51
+    }),
+  };
+  // the booster hangs on tower B while the ship comes home; its landing burn began at T+6:04
+  CH.booster.clock = (t) => 364 + t - BT.IGNITE;
+  const HELD = boosterChoreo.sample(BT.END), ORDER = Object.keys(CH);
+  const nextOf = (c, by) => CH[ORDER[clamp(ORDER.indexOf(c.id) + by, 0, ORDER.length - 1)]];
+  let ch = CH.ship;
+
   // ── playback state ────────────────────────────────────────────────────────
   let t = END, prevT = END;
   let playing = false, speed = 1;
@@ -111,8 +244,11 @@ async function boot() {
   let ghostMode = 'off', frame23 = false, hudOff = false, infoOpen = false;
   let dirty = true, black = 1;                  // black: 1 = fully faded out
   let started = false;                          // has playback ever begun (the opening card is up until then)
-  const pose = choreo.newPose();
   const plumeParams = { throttle: pose.throttle, startup: pose.startup, gimbal: 0, time: 0 };
+const jet = { throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }, NO_FINS = [0, 0, 0];
+  const centreParams = { throttle: null, startup: null, gimbal: 0, time: 0 };
+  const CARD_CUT = 1.0, CARD_END = 3.4;         // the card between chapters: when the picture changes under it, and its length (s)
+  let card = 0;                                 // seconds the card has been up; 0 = not showing
   const state = { t, prevT, dt: 0, playing, camera: cams.camera, pose, rig: lastRig };
 
   // ── layout ────────────────────────────────────────────────────────────────
@@ -121,6 +257,7 @@ async function boot() {
   const DPR_CAP = ctx.quality.tier === 'low' ? 1.5 : 2;
   const MAX_PIXELS = ctx.quality.tier === 'low' ? 1.6e6 : 3.8e6;
   function layout() {
+    stage.style.setProperty('--band-h', $('band').offsetHeight + 'px');
     const cw = Math.max(1, stage.clientWidth), ch = Math.max(1, stage.clientHeight);
     const s = Math.min(window.devicePixelRatio || 1, DPR_CAP, Math.sqrt(MAX_PIXELS / (cw * ch))) * resScale;
     const w = Math.max(2, Math.round(cw * s)), h = Math.max(2, Math.round(ch * s));
@@ -142,42 +279,78 @@ async function boot() {
 
   function render() {
     renderer.info.reset();
-    lastRig = cams.update(camName, t, rect.w / rect.h);
-    choreo.sample(t, pose);
+    const onShip = ch === CH.ship, p = ch.pose, camera = ch.cams.camera;
+    lastRig = ch.cams.update(card > 0 && onShip ? 'photo' : camName, t, rect.w / rect.h);
+    ch.choreo.sample(t, p);
     ctx.uTime.value = t;
 
-    ship.group.position.copy(pose.pos);
-    ship.group.quaternion.copy(pose.quat);
-    guard('ship', () => { ship.setFlaps(pose.flaps.fwd, pose.flaps.aft); ship.setGlow(pose.throttle); });
-    plumeParams.gimbal = pose.gimbal; plumeParams.time = t;
-    guard('plume', () => plume.set(plumeParams));
-    guard('arms', () => site.setArms(pose.arms));
+    // where it is played: at the site under the overcast, or above the air in plain sunlight
+    const high = !!ch.space;
+    sky.mesh.visible = ground.group.visible = site.group.visible = !high; space.world.visible = high;
+    ctx.shared.uFogDensity.value = scene.fog.density = high ? 0 : ctx.fog.density;
+    sun.intensity = Math.PI * (high ? 1.5 : 0.46); scene.environmentIntensity = high ? 0.22 : 1;
+
+    const onBooster = ch === CH.booster, flying = !onShip && !onBooster, sp = flying ? p.ship : p;
+    const bp = onShip ? HELD : p;                             // the booster stays on tower B once it is there
+    ship.group.visible = flying || (onShip && card === 0);    // behind the card the pad stands empty
+    booster.group.visible = ch !== CH.entry;
+    ship.group.position.copy(sp.pos); ship.group.quaternion.copy(sp.quat);
+    booster.group.position.copy(bp.pos); booster.group.quaternion.copy(bp.quat);
+
+    guard('ship', () => {
+      if (onShip) ship.setFlaps(p.flaps.fwd, p.flaps.aft); else ship.setFlaps(p.flapFwd || 0, p.flapAft || 0);
+      ship.setGlow(sp.throttle);
+    });
+    plume.group.visible = onShip;
+    if (onShip) { plumeParams.gimbal = p.gimbal; plumeParams.time = t; guard('plume', () => plume.set(plumeParams)); }
+    guard('booster', () => { booster.setFins(bp.fins || NO_FINS); if (booster.group.visible) booster.setGlow(bp.throttle, bp.mid, bp.outer); });
+    guard('booster plume', () => {
+      const jets = (pl, level, startup) => { jet.throttle.fill(level); jet.startup.fill(startup); jet.gimbal = p.gimbal; jet.time = t; pl.set(jet); };
+      boosterPlumes.forEach((pl, k) => {
+        pl.group.visible = onBooster;
+        if (!onBooster) return;
+        if (k) { jets(pl, p.mid[k - 1], p.midStartup[k - 1]); return; }
+        centreParams.throttle = p.throttle; centreParams.startup = p.startup; centreParams.gimbal = p.gimbal; centreParams.time = t; pl.set(centreParams);
+      });
+      const lift = ch === CH.launch;
+      launchPlumes.forEach(([pl, ring]) => { pl.group.visible = lift; if (lift) jets(pl, ring === 0 ? p.throttle[0] : ring === 1 ? p.mid[0] : p.outer, 0); });
+    });
+    guard('space', () => {
+      const st = ch === CH.staging, en = ch === CH.entry;
+      vacBooster.set(st ? Math.max(0.22 * p.throttle[0], 0.55 * p.mid[0], p.outer) : 0, t);
+      vacShip.set(st ? p.ship.vac : 0, t);
+      vacOne.set(en ? 1.4 * p.throttle[0] : 0, t);
+      plasma.set(en ? p.ship.plasma : 0, t);
+      payload.set(en ? p.deploy : -1);
+      if (high) { space.update(camera, p.altitude + camera.position.y, en ? t * 6 : t); fx.light.intensity = 0; }
+    });
+    guard('arms', () => site.setArms(onShip ? p.arms : 0, onBooster ? p.arms : onShip ? 1 : 0));
 
     // exposures: left on screen when asked, and stacked up over the closing shot of the edit
     const closing = camName === 'auto' && lastRig === 'photo';
     for (let k = 0; k < ghosts.length; k++) {
       const g = ghosts[k];
-      g.group.visible = ghostMode === 'all' ? Math.abs(t - g.t) > 0.06 : ghostMode === 'past' ? t >= g.t + 0.03 : (closing && t >= 37.15 + k * 0.11);
+      g.group.visible = !onShip || card > 0 ? false : ghostMode === 'all' ? Math.abs(t - g.t) > 0.06 : ghostMode === 'past' ? t >= g.t + 0.03 : (closing && t >= 37.15 + k * 0.11);
     }
 
-    state.t = t; state.prevT = prevT; state.dt = t - prevT; state.playing = playing; state.rig = lastRig;
+    state.t = t; state.prevT = prevT; state.dt = t - prevT; state.playing = playing; state.rig = lastRig; state.pose = p; state.camera = camera;
     guard('sky', () => sky.update(state));
     guard('ground', () => ground.update(state));
     guard('site', () => site.update(state));
-    guard('fx', () => fx.update(state));
+    guard('fx', () => { for (const [own, f] of [[CH.ship, fx], [CH.booster, boosterFx], [CH.launch, launchFx]]) if (ch === own) f.update(state); else f.hide(); });
 
     if (rect.w !== W || rect.h !== H) {
       renderer.setRenderTarget(null);
       renderer.setViewport(0, 0, W, H); renderer.setScissorTest(false);
       renderer.setClearColor(0x000000, 1); renderer.clear(true, true, false);
     }
-    viewOpts.x = rect.x; viewOpts.y = rect.y; viewOpts.w = rect.w; viewOpts.h = rect.h; viewOpts.fade = black;
+    viewOpts.x = rect.x; viewOpts.y = rect.y; viewOpts.w = rect.w; viewOpts.h = rect.h; viewOpts.fade = high ? Math.max(black, p.dip) : black;
     guard('post', () => {
       post.params.time = t;
       post.setSize(rect.w, rect.h);
-      post.render(scene, cams.camera, viewOpts);
+      post.render(scene, camera, viewOpts);
     });
-    if (guarded.post) fallbackPost.render(scene, cams.camera, viewOpts);     // plain picture if the pipeline broke
+    if (guarded.post) fallbackPost.render(scene, camera, viewOpts);     // plain picture if the pipeline broke
   }
   const viewOpts = { x: 0, y: 0, w: 2, h: 2, fade: 0 };
 
@@ -190,8 +363,10 @@ async function boot() {
     catch: ['타워 포획', '닫히는 두 팔 위에 기체가 걸립니다.'],
     secured: ['포획 완료', '엔진이 꺼지고, 남은 가스를 내보냅니다.'],
   };
+  CH.ship.captions = CAPTIONS;
   const camLabel = {}; cams.list.forEach((c) => { camLabel[c.id] = c.label; });
   const el = {
+    sub: $('slateSub'), tEnd: $('tEnd'), attPath: $('attPath'), roEng: $('roEng'), lampBox: $('lamps'), card: $('card'), cardTitle: $('cardTitle'), cardLine: $('cardLine'), roAltU: $('roAltU'), roSpdU: $('roSpdU'), chapters: $('chapters'),
     roT: $('roT'), roAlt: $('roAlt'), roSpd: $('roSpd'), tNow: $('tNow'), camNow: $('camNow'),
     scrub: $('scrub'), caption: $('caption'), capTitle: $('capTitle'), capLine: $('capLine'),
     play: $('play'), playIcon: $('playIcon'), poster: $('poster'), speed: $('speed'),
@@ -205,12 +380,15 @@ async function boot() {
     const now = performance.now();
     if (!force && now - hudClock < 80) return;
     hudClock = now;
-    el.roT.textContent = t.toFixed(1);
-    el.roAlt.textContent = String(Math.round(pose.altitude));
-    el.roSpd.textContent = String(Math.round(pose.speed));
+    const pose = ch.pose, END = ch.end, CAPTIONS = ch.captions;
+    el.roT.textContent = missionClock(ch.clock(t));
+    const far = pose.altitude >= 1e4, fast = pose.speed >= 1000;
+    el.roAlt.textContent = far ? (pose.altitude / 1000).toFixed(1) : String(Math.round(pose.altitude)); el.roAltU.textContent = far ? 'km' : 'm';
+    el.roSpd.textContent = fast ? (pose.speed / 1000).toFixed(2) : String(Math.round(pose.speed)); el.roSpdU.textContent = fast ? 'km/s' : 'm/s';
     el.tNow.textContent = fmt(t);
     el.attG.setAttribute('transform', 'rotate(' + (90 - pose.angle / DEG).toFixed(1) + ' 17 17)');     // nose-up glyph, turned to the pose
-    for (let i = 0; i < 3; i++) el.lamps[i].classList.toggle('on', pose.throttle[i] > 0.005 || pose.startup[i] > 0);
+    if (ch === CH.ship) for (let i = 0; i < 3; i++) el.lamps[i].classList.toggle('on', pose.throttle[i] > 0.005 || pose.startup[i] > 0);
+    else el.roEng.textContent = pose.lit + '기';
     if (!scrubbing) el.scrub.value = String(t);
     el.scrub.style.setProperty('--p', (t / END * 100).toFixed(2) + '%');
     el.scrub.setAttribute('aria-valuetext', t.toFixed(1) + '초, ' + CAPTIONS[pose.phase][0]);
@@ -221,7 +399,7 @@ async function boot() {
     }
     const camText = camName === 'auto' ? '연출 컷 · ' + (camLabel[lastRig] || '') : (camLabel[camName] || '');
     if (camText !== shownCam) { shownCam = camText; el.camNow.textContent = camText; }
-    if (teleOn) paintTele();
+    if (teleOn) paintPanel();
   }
 
   // ── instrument panel ──────────────────────────────────────────────────────
@@ -339,8 +517,7 @@ async function boot() {
       const why = document.createElement('small'); why.textContent = s.why;
       b.append(tm, nm, why);
       b.addEventListener('click', () => {
-        if (!started) { started = true; el.poster.hidden = true; el.caption.hidden = false; }
-        seek(s.t + 0.02); hud(true); wake();
+        openStage(); seek(s.t + 0.02); hud(true); wake();
       });
       li.appendChild(b); list.appendChild(li);
       return li;
@@ -781,26 +958,60 @@ async function boot() {
     put(tl.twState, t >= T.CATCH ? '하중 지지' : pose.arms > 0.98 ? '닫힘 · 접촉 대기' : pose.arms > 0.02 ? '닫는 중' : '개방 대기');
     planView.draw(pose);
   }
+  const boosterRoot = $('teleBooster');
+  const boosterPanel = safe('booster panel', () => createBoosterPanel(boosterRoot, boosterChoreo, (at) => { openStage(); seek(at); hud(true); wake(); }), { paint() {}, redraw() {} });
+  const flightRoot = $('teleFlight'), flightPanel = createFlightPanel(flightRoot, (at) => { openStage(); seek(at); hud(true); wake(); });
+  function paintPanel() { if (ch === CH.ship) paintTele(); else if (ch === CH.booster) boosterPanel.paint(ch.pose); else flightPanel.paint(ch.pose); }
   function setTele(v) {
     teleOn = !!v;
-    tl.panel.hidden = !teleOn;
+    tl.panel.hidden = !teleOn || ch !== CH.ship;
+    boosterRoot.hidden = !teleOn || ch !== CH.booster;
+    flightRoot.hidden = !teleOn || !ch.panel;
+    if (ch.panel) flightPanel.show(ch);
     tl.btn.setAttribute('aria-pressed', String(teleOn));
-    if (teleOn) { teleDrawn = false; paintTele(); }
+    if (teleOn) { teleDrawn = false; boosterPanel.redraw(); paintPanel(); }
   }
   tl.btn.addEventListener('click', () => { setTele(!teleOn); wake(); });
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { if (teleOn) drawTele(); }).observe(tl.panel);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => { if (teleOn && ch === CH.ship) drawTele(); }).observe(tl.panel);
+    new ResizeObserver(() => { if (teleOn && ch === CH.booster) { boosterPanel.redraw(); boosterPanel.paint(ch.pose); } }).observe(boosterRoot);
+  }
 
   // ── transport ─────────────────────────────────────────────────────────────
   const ICON_PLAY = 'M7 4.5v15l13-7.5z', ICON_PAUSE = 'M6.5 5h4v14h-4zM13.5 5h4v14h-4z', ICON_REPLAY = 'M12 5a7 7 0 1 1-6.6 4.7l1.9.7A5 5 0 1 0 12 7v3L7.5 6 12 2z';
   function paintPlay() {
-    const atEnd = t >= END - 0.005;
+    const atEnd = ch === CH.ship && t >= END - 0.005;
     el.playIcon.setAttribute('d', playing ? ICON_PAUSE : atEnd ? ICON_REPLAY : ICON_PLAY);
     el.play.setAttribute('aria-label', playing ? '일시정지' : atEnd ? '처음부터 다시 재생' : '재생');
   }
-  function seek(v) { t = clamp(v, 0, END); prevT = t; choreo.sample(t, pose); dirty = true; paintPlay(); }
+  function seek(v) { t = clamp(v, 0, ch.end); prevT = t; setCard(0); ch.choreo.sample(t, ch.pose); dirty = true; paintPlay(); }
+  // put a chapter on screen, at time `at` of its own timeline
+  function setChapter(id, at) {
+    ch = CH[id] || CH.ship;
+    const isShip = ch === CH.ship;
+    guard('audio', () => audio.setTimeline(ch.T));
+    el.scrub.max = String(ch.end); el.tEnd.textContent = fmt(ch.end);
+    el.sub.textContent = ch.sub; el.attPath.setAttribute('d', ch.glyph);
+    el.lampBox.hidden = !isShip; el.roEng.hidden = isShip; el.ghosts.hidden = !isShip;
+    el.chapters.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.chapter === ch.id)));
+    paintMarks(); nameCams();
+    shownPhase = '';
+    seek(at || 0);
+    setTele(teleOn);
+  }
+  // the card between chapters (`to` = the one it announces): over the end of one, then over the start of the next
+  function setCard(v, to) {
+    if (to) { el.cardTitle.textContent = to.card[0]; el.cardLine.textContent = to.card[1]; }
+    if ((v > 0) !== (card > 0)) { el.card.classList.toggle('is-up', v > 0); el.card.setAttribute('aria-hidden', String(!(v > 0))); }
+    card = v;
+  }
+  function openStage() {                          // playback or scrubbing has begun: the opening card goes
+    if (started) return;
+    started = true; el.poster.hidden = true; el.caption.hidden = false;
+  }
   function setPlaying(v) {
     v = !!v;
-    if (v && t >= END - 0.005) { seek(0); black = Math.max(black, 0.85); }
+    if (v && ch === CH.ship && t >= END - 0.005) { setChapter('launch', 0); black = Math.max(black, 0.85); }      // the whole story again
     if (v && !started) {
       started = true;
       el.poster.style.opacity = '0';
@@ -819,10 +1030,20 @@ async function boot() {
     el.cams.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cam === name)));
     dirty = true; hud(true);
   }
+  // far above the site the same rigs stand elsewhere, and there is no photographer
+  const HIGH_NAMES = { track: ['옆에서', '기체 옆을 나란히'], drone: ['멀리서', '두 단이나 기체 전체'], orbit: ['가까이', '기체 주위를 선회'], tower: ['위에서', '비스듬히 내려다봄'], pad: ['뒤에서', '엔진 쪽에서'] };
+  function nameCams() {
+    cams.list.forEach((c, i) => {
+      const [label, hint] = (ch.space && HIGH_NAMES[c.id]) || [c.label, c.hint], b = $('cam-' + c.id);
+      camLabel[c.id] = label; b.textContent = label; b.title = hint + ' (' + (i + 1) + ')';
+      b.hidden = !!ch.space && c.id === 'photo';
+    });
+    if (ch.space && camName === 'photo') setCam('auto');
+  }
   function enterFree() {
     if (camName === 'free') return;
-    cams.update(camName, t, rect.w / rect.h);       // make sure the rig we are leaving is current
-    cams.adoptFree(rect.w / rect.h);
+    ch.cams.update(camName, t, rect.w / rect.h);    // make sure the rig we are leaving is current
+    ch.cams.adoptFree(rect.w / rect.h);
     setCam('free');
   }
   // multi-exposure copies: 'off', 'past' (only the exposures already passed) or 'all' (the whole trail at once)
@@ -877,14 +1098,20 @@ async function boot() {
     b.addEventListener('click', () => { setCam(c.id); wake(); });
     el.cams.appendChild(b);
   });
-  choreo.phases.forEach((p) => {
-    if (p.t <= 0) return;
-    const m = document.createElement('i'); m.style.left = (p.t / END * 100) + '%'; el.marks.appendChild(m);
+  function paintMarks() {
+    el.marks.textContent = '';
+    const mark = (tag, at) => { const m = document.createElement(tag); m.style.left = (at / ch.end * 100) + '%'; el.marks.appendChild(m); };
+    ch.choreo.phases.forEach((p) => { if (p.t > 0) mark('i', p.t); });
+    ch.choreo.exposureTimes.forEach((te) => mark('u', te));
+  }
+  el.chapters.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-chapter]');
+    if (!b) return;
+    openStage(); setChapter(b.dataset.chapter, 0); hud(true); wake();
   });
-  E.forEach((te) => { const m = document.createElement('u'); m.style.left = (te / END * 100) + '%'; el.marks.appendChild(m); });
 
   el.play.addEventListener('click', togglePlay);
-  $('playBig').addEventListener('click', () => { seek(0); setPlaying(true); canvas.focus({ preventScroll: true }); });
+  $('playBig').addEventListener('click', () => { setChapter('launch', 0); setPlaying(true); canvas.focus({ preventScroll: true }); });
   el.speed.addEventListener('click', cycleSpeed);
   el.ghosts.addEventListener('click', cycleGhosts);
   el.frame.addEventListener('click', () => setFrame(!frame23));
@@ -893,7 +1120,7 @@ async function boot() {
   el.infoBtn.addEventListener('click', () => setInfo(!infoOpen));
   el.scrub.addEventListener('pointerdown', () => { scrubbing = true; });
   el.scrub.addEventListener('input', () => {
-    if (!started) { started = true; el.poster.hidden = true; el.caption.hidden = false; }
+    openStage();
     seek(parseFloat(el.scrub.value)); hud(true);
   });
   const endScrub = () => { scrubbing = false; };
@@ -923,13 +1150,13 @@ async function boot() {
       dragMoved += Math.abs(dx) + Math.abs(dy);
       if (dragMoved > 6) {
         enterFree();
-        cams.free.yaw -= dx * 0.005;
-        cams.free.pitch = clamp(cams.free.pitch + dy * 0.004, -0.34, 1.45);
+        ch.cams.free.yaw -= dx * 0.005;
+        ch.cams.free.pitch = clamp(ch.cams.free.pitch + dy * 0.004, -0.34, 1.45);
         dirty = true;
       }
     } else if (pointers.size === 2) {
       const d = pinchDist();
-      if (pinch > 0 && d > 0) { enterFree(); cams.free.dist = clamp(cams.free.dist * pinch / d, 25, 4000); dirty = true; }
+      if (pinch > 0 && d > 0) { enterFree(); ch.cams.free.dist = clamp(ch.cams.free.dist * pinch / d, 25, 4000); dirty = true; }
       pinch = d;
     }
   });
@@ -945,7 +1172,7 @@ async function boot() {
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     enterFree();
-    cams.free.dist = clamp(cams.free.dist * Math.exp(e.deltaY * 0.0012), 25, 4000);
+    ch.cams.free.dist = clamp(ch.cams.free.dist * Math.exp(e.deltaY * 0.0012), 25, 4000);
     dirty = true; wake();
   }, { passive: false });
 
@@ -960,9 +1187,10 @@ async function boot() {
     else if (k === 'ArrowRight') { seek(t + (e.shiftKey ? 0.1 : 1)); }
     else if (k === 'ArrowLeft') { seek(t - (e.shiftKey ? 0.1 : 1)); }
     else if (k === 'Home') seek(0);
-    else if (k === 'End') { setPlaying(false); seek(END); }
-    else if (k >= '1' && k <= '9') { const c = cams.list[Number(k) - 1]; if (c) setCam(c.id); }
-    else if (k === 'g' || k === 'G') cycleGhosts();
+    else if (k === 'End') { setPlaying(false); seek(ch.end); }
+    else if (k === '[' || k === ']') setChapter(nextOf(ch, k === '[' ? -1 : 1).id, 0);
+    else if (k >= '1' && k <= '9') { const c = cams.list[Number(k) - 1]; if (c && !(ch.space && c.id === 'photo')) setCam(c.id); }
+    else if (k === 'g' || k === 'G') { if (ch === CH.ship) cycleGhosts(); }
     else if (k === 't' || k === 'T') setTele(!teleOn);
     else if (k === 'm' || k === 'M') setSound(el.sound.getAttribute('aria-pressed') !== 'true');
     else if (k === 'f' || k === 'F') toggleFull();
@@ -971,7 +1199,7 @@ async function boot() {
     else used = false;
     if (used) {
       e.preventDefault();
-      if (!started && (k === 'ArrowRight' || k === 'ArrowLeft' || k === 'Home')) { started = true; el.poster.hidden = true; el.caption.hidden = false; }
+      if (k === 'ArrowRight' || k === 'ArrowLeft' || k === 'Home' || k === '[' || k === ']') openStage();
       if (!hudOff) wake();
       hud(true);
     }
@@ -989,8 +1217,16 @@ async function boot() {
     last = now;
     prevT = t;
     if (playing) {
-      t += wall * speed;
-      if (t >= END) { t = END; playing = false; paintPlay(); wake(); }
+      if (card > 0) {
+        const before = card;
+        setCard(card + wall);
+        if (before < CARD_CUT && card >= CARD_CUT) { const up = card; setChapter(nextOf(ch, 1).id, 0); setCard(up); }
+        else if (card >= CARD_END) { setCard(0); black = 1; }
+      } else t += wall * speed;
+      if (t >= ch.end && card === 0) {
+        t = ch.end;
+        if (ch !== CH.ship) setCard(0.001, nextOf(ch, 1)); else { playing = false; paintPlay(); wake(); }
+      }
       dirty = true;
     }
     if (black > 0) { black = Math.max(0, black - wall / 0.8); dirty = true; }
@@ -1000,7 +1236,7 @@ async function boot() {
       render();
       hud(false);
     }
-    state.t = t; state.prevT = prevT; state.dt = t - prevT; state.playing = playing;
+    state.t = t; state.prevT = prevT; state.dt = t - prevT; state.playing = playing && card === 0; state.pose = ch.pose; state.camera = ch.cams.camera;
     guard('audio', () => audio.update(state));
 
     // ease the resolution down if this machine cannot keep up (and back up if it can)
@@ -1022,6 +1258,7 @@ async function boot() {
   window.__cine = {
     seek(v) { seek(v); hud(true); }, play() { setPlaying(true); }, pause() { setPlaying(false); },
     setCam, setGhosts, setFrame, setTele, setSpeed(v) { speed = v; },
+    setChapter(id, at) { setChapter(id, at); hud(true); },    // 'launch', 'staging', 'booster', 'entry' or 'ship' (up when the page opens)
     renderNow() { black = 0; render(); hud(true); },        // draw immediately, without waiting for the next animation frame
     layout,
     // development aid: draw time `at` through camera `cam` and return the picture as a JPEG data URL
@@ -1034,25 +1271,31 @@ async function boot() {
       return canvas.toDataURL('image/jpeg', opts.q || 0.88);
     },
     state: () => ({
-      t, playing, cam: camName, rig: lastRig, ghostsOn: ghostMode !== 'off', ghostMode, frame23, W, H, rect: { ...rect }, resScale,
+      t, playing, chapter: ch.id, card, end: ch.end, cam: camName, rig: lastRig, ghostsOn: ghostMode !== 'off', ghostMode, frame23, W, H, rect: { ...rect }, resScale,
       frameMs: perf.ema, problems: problems.slice(),
       calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
       programs: renderer.info.programs ? renderer.info.programs.length : 0,
-      phase: pose.phase, altitude: pose.altitude, speed: pose.speed,
+      phase: ch.pose.phase, altitude: ch.pose.altitude, speed: ch.pose.speed,
     }),
-    ctx, scene, cams, post, choreo, renderer,
+    ctx, scene, cams, post, choreo, renderer, chapters: CH,
   };
   const hot = window.claude && window.claude.hot;
-  if (hot && hot.snapshot) { try { hot.snapshot(() => ({ t, cam: camName, ghosts: ghostMode, frame: frame23, started, tele: teleOn })); } catch (_) {} }
+  if (hot && hot.snapshot) { try { hot.snapshot(() => ({ t, chapter: ch.id, cam: camName, ghosts: ghostMode, frame: frame23, started, tele: teleOn })); } catch (_) {} }
 
   const start = (saved) => {
     saved = saved || {};
     if (typeof saved.cam === 'string') setCam(saved.cam);
     if (saved.ghosts) setGhosts(saved.ghosts);
     if (saved.frame) frame23 = true, el.frame.setAttribute('aria-pressed', 'true');
-    if (saved.started && typeof saved.t === 'number') { started = true; el.poster.hidden = true; el.caption.hidden = false; seek(saved.t); }
+    if (saved.started && typeof saved.t === 'number') { openStage(); setChapter(saved.chapter || 'ship', saved.t); }
+    else {                                           // each drawn once behind the veil, so that it starts without a hitch
+      layout();
+      for (const [id, at] of [['launch', 8], ['staging', 10], ['booster', 8], ['entry', 28]]) { setChapter(id, at); render(); }
+      setChapter('ship', END);
+    }
     setTele(typeof saved.tele === 'boolean' ? saved.tele : stage.clientWidth >= 900);     // on by default where there is room
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(layout).observe(stage); else window.addEventListener('resize', layout);
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(layout).observe($('band'));
     layout();
     paintPlay();
     render(); hud(true); dirty = true;

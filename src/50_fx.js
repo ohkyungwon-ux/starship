@@ -6,17 +6,29 @@
 // host hands to plume.set() (flames), so the picture at time t is always the
 // same, whichever way the viewer scrubs.
 //
-//   createFX(ctx) -> { world, createPlume(ship, opts), update(state) }
+//   createFX(ctx, opts) -> { world, light, createPlume(ship, opts), update(state), hide() }
+//
+// opts (all optional) point the same effects at another vehicle and timeline: choreo, T, home (body centre on the
+// arms), engineY, plumeMax, mount, pad, vents ([x, y, z] offsets from home), haze (strength of the exhaust haze), and light
+// (share an existing engine light: adding one per vehicle would make every lit material pay for both).
 // ─────────────────────────────────────────────────────────────────────────────
-function createFX(ctx) {
+function createFX(ctx, opts) {
+  opts = opts || {};
   const THREE = ctx.THREE;
   const C = ctx.C;
-  const T = C.T;
+  const T = opts.T || C.T;
+  const HOME = opts.home || C.CATCH;
+  const ENGINE_Y = opts.engineY !== undefined ? opts.engineY : C.SHIP.engineY;
+  const PLUME_MAX = opts.plumeMax || C.SHIP.plumeMax;
+  const VENTS = opts.vents || [[-4.6, 4, 0], [-4.0, -21.5, 2.2]];
+  const HAZE = opts.haze || 1;
+  const M = opts.mount || C.MOUNT;                         // the pad cloud rolls off this mount
+  const PAD = opts.pad || null;                            // { from, to, power }: a launch's cloud instead of a catch's
   const low = !!(ctx.quality && ctx.quality.tier === 'low');
   const cache = ctx.cache || (ctx.cache = {});
   const NOISE = ctx.glsl.noise;
   const FOG = ctx.glsl.fog;
-  const choreo = ctx.choreo || null;
+  const choreo = opts.choreo || ctx.choreo || null;
 
   // Look-tuning constants (all visual, all safe to tweak).
   const TUNE = {
@@ -125,6 +137,7 @@ function createFX(ctx) {
 attribute vec3 aSel;       // one-hot engine selector
 attribute float aLayer;    // 0 halo, 1 body, 2 core, 3 cross-section disc
 uniform mat3 uAnchors;     // columns = the three nozzle exits (ship-local)
+uniform vec3 uMid;         // the point the jets draw together toward, at the nozzle plane
 uniform vec3 uThrottle;
 uniform vec2 uGimbalSC;    // (sin g, cos g)
 uniform float uTimeP;
@@ -174,7 +187,7 @@ void main() {
   vec3 nl = ux * position.x + vec3(0.0, 0.0, position.z);
   // neighbouring jets draw together: the three flames close into one downstream
   vec3 anchor = uAnchors * aSel;
-  vec3 toMid = uAnchors * vec3(0.33333) - anchor;
+  vec3 toMid = uMid - anchor;
   cw += toMid.xz * (0.72 * smoothstep(0.0, 0.5, sf));
   vec3 lp = anchor + lit * (ax * d + nl * r + ux * cw.x + vec3(0.0, 0.0, cw.y));
   vec4 wp = modelMatrix * vec4(lp, 1.0);
@@ -191,6 +204,7 @@ void main() {
 
   const FLAME_FS = /* glsl */`
 uniform float uTimeP;
+uniform float uGain;
 uniform float uLenMax;
 varying vec3 vWPos;
 varying vec3 vWNrm;
@@ -248,7 +262,7 @@ void main() {
     }
     col *= smoothstep(0.0, 0.012, s);
   }
-  gl_FragColor = vec4(col * (power * vAux.w), 1.0);
+  gl_FragColor = vec4(col * (power * vAux.w * uGain), 1.0);
 }
 `;
 
@@ -417,7 +431,7 @@ void main() {
     g.setAttribute('aSel', new THREE.Float32BufferAttribute(sel, 3));
     g.setAttribute('aLayer', new THREE.Float32BufferAttribute(lay, 1));
     g.setIndex(idx);
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, C.SHIP.engineY - 0.5 * C.SHIP.plumeMax, 0), 0.7 * C.SHIP.plumeMax);
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, ENGINE_Y - 0.5 * PLUME_MAX, 0), 0.7 * PLUME_MAX);
     cache[key] = g;
     return g;
   }
@@ -462,18 +476,20 @@ void main() {
     g.setAttribute('aP', new THREE.InstancedBufferAttribute(aP, 4));
     g.setAttribute('aR', new THREE.InstancedBufferAttribute(aR, 4));
     g.instanceCount = n;
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, C.SHIP.engineY - 4, 0), 40);
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, ENGINE_Y - 4, 0), 40);
     cache[key] = g;
     return g;
   }
 
   // createPlume(ship, opts) -> { group, set(params) }
+  //   opts.mid: [x, z] the jets converge on (default: the middle of the three); opts.gain: brightness factor.
   //   The host parents `group` to ship.group. Each plume owns its uniforms
   //   (including its own clock, uTimeP), so a copy that is set() once stays frozen.
   //   Draw calls: flames 1 + flare sprites 1. In lite mode the sprite mesh is only
   //   visible while a start-up flare is running, so a burning lite plume is 1 call.
-  function createPlume(ship, opts) {
-    const lite = !!(opts && opts.lite === true);
+  function createPlume(ship, plumeOpts) {
+    const po = plumeOpts || {};
+    const lite = po.lite === true;
     const group = new THREE.Group();
     group.name = lite ? 'fxPlumeLite' : 'fxPlume';
 
@@ -486,10 +502,13 @@ void main() {
         a.push(p.x, p.y, p.z);
       } else {
         const ang = (i / 3) * Math.PI * 2 + Math.PI / 2;
-        a.push(Math.cos(ang) * 1.05, C.SHIP.engineY, Math.sin(ang) * 1.05);
+        a.push(Math.cos(ang) * 1.05, ENGINE_Y, Math.sin(ang) * 1.05);
       }
     }
     const anchors = new THREE.Matrix3().set(a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]);
+
+    const mid = po.mid ? new THREE.Vector3(po.mid[0], a[1], po.mid[1])
+      : new THREE.Vector3((a[0] + a[3] + a[6]) / 3, (a[1] + a[4] + a[7]) / 3, (a[2] + a[5] + a[8]) / 3);
 
     const own = {
       uAnchors: { value: anchors },
@@ -510,7 +529,9 @@ void main() {
         uGimbalSC: own.uGimbalSC,
         uTimeP: own.uTimeP,
         uNozzleR: own.uNozzleR,
-        uLenMax: { value: C.SHIP.plumeMax },
+        uMid: { value: mid },
+        uGain: { value: num(po.gain, 1) },
+        uLenMax: { value: PLUME_MAX },
       },
       vertexShader: FLAME_VS,
       fragmentShader: FLAME_FS,
@@ -711,7 +732,7 @@ void main() {
   const vB = new THREE.Vector3();
   const vE = new THREE.Vector3();
   const vD = new THREE.Vector3();
-  const restEngine = new THREE.Vector3(C.CATCH.x, C.CATCH.y + C.SHIP.engineY, C.CATCH.z);
+  const restEngine = new THREE.Vector3(HOME.x, HOME.y + ENGINE_Y, HOME.z);
   const isFinite3 = (v) => v.x === v.x && v.y === v.y && v.z === v.z;
 
   function enginePosAt(t, out) {
@@ -793,7 +814,7 @@ void main() {
         v: [vB.x * sp + 3 * sym(), vB.y * sp + 3 * sym(), vB.z * sp + 3 * sym()],
         t0: tb, life: 4.6 + 0.9 * rnd(), period: 0, tEnd: 1e6,
         s0: 5.5 + 1.5 * rnd(), s1: 31 + 8 * rnd(), drag: 0.9, buoy: 0.4,
-        seed: 10 * rnd(), alpha: (0.085 + 0.03 * rnd()) * burn, fin: 0.08, fout: 0.3,
+        seed: 10 * rnd(), alpha: (0.085 + 0.03 * rnd()) * burn * HAZE, fin: 0.08, fout: 0.3,
         ero: 0.05 + 0.05 * rnd(), vent: 0, meander: 0.45, flameK: 1.0,
         cA: [0.93, 0.80, 0.68], em: 0.3, cB: [0.64, 0.64, 0.66], windK: 1, soft: 1,
       };
@@ -802,13 +823,12 @@ void main() {
 
     // d) pad cloud: steam and dust rolling out from the launch mount
     const nPad = low ? 150 : 300;
-    const M = C.MOUNT;
-    const tA = T.CATCH - 7.0;
-    const tB = T.CUTOFF + 0.5;
+    const tA = PAD ? PAD.from : T.CATCH - 7.0;
+    const tB = PAD ? PAD.to : T.CUTOFF + 0.5;
     for (let i = 0; i < nPad; i++) {
-      const x = Math.pow((i + rnd()) / nPad, 0.55);              // births crowd toward the catch
+      const x = Math.pow((i + rnd()) / nPad, PAD ? 1.3 : 0.55);  // births crowd toward the catch (or the start of a launch)
       const tb = tA + (tB - tA) * x;
-      const strength = 0.35 + 0.65 * x;
+      const strength = PAD ? PAD.power * (1 - 0.5 * x) : 0.35 + 0.65 * x;
       const az = rnd() * Math.PI * 2;
       const finger = 0.72 + 0.56 * (0.5 + 0.5 * Math.sin(az * 3.0 + 1.3)) * (0.6 + 0.4 * rnd());
       const fromTop = rnd() < 0.22;                              // some of it spills off the mount's deck
@@ -821,7 +841,7 @@ void main() {
         t0: tb, life: 11 + 4.5 * rnd() + 1.5 * x, period: 0, tEnd: 1e6,
         s0: 7 + 5 * rnd(), s1: (28 + 22 * rnd()) * (0.75 + 0.25 * strength),
         drag: 0.5 + 0.25 * rnd(), buoy: 0.5 + 1.0 * rnd(),
-        seed: 10 * rnd(), alpha: (0.15 + 0.12 * rnd()) * Math.sqrt(strength), fin: 0.05, fout: 0.35,
+        seed: 10 * rnd(), alpha: (PAD ? 1.25 : 1) * (0.15 + 0.12 * rnd()) * Math.sqrt(strength), fin: 0.05, fout: 0.35,
         ero: 0.05 + 0.08 * rnd(), vent: 0, meander: 0.7, flameK: 1.0,
         cA: [0.74, 0.68, 0.60], em: 0, cB: [0.82, 0.83, 0.84], windK: 1, soft: 0,
       });
@@ -838,7 +858,7 @@ void main() {
     for (let i = 0; i < nV1; i++) {                               // about 6 m below the lift pins
       const period = 4.4 * (0.88 + 0.24 * rnd());
       add({
-        o: [C.CATCH.x - 4.6 + 0.5 * sym(), C.CATCH.y + 4 + 0.7 * sym(), C.CATCH.z + 1.3 * sym()],
+        o: [HOME.x + VENTS[0][0] + 0.5 * sym(), HOME.y + VENTS[0][1] + 0.7 * sym(), HOME.z + VENTS[0][2] + 1.3 * sym()],
         v: [-9 - 4 * rnd(), -0.6 + 0.9 * sym(), 1.8 * sym()],
         t0: tv + period * (i + rnd()) / nV1, life: period * 0.98, period, tEnd: 1e6,
         s0: 1.4 + 0.6 * rnd(), s1: 9 + 4 * rnd(), drag: 1.15, buoy: -1.1 - 0.5 * rnd(),
@@ -850,7 +870,7 @@ void main() {
     for (let i = 0; i < nV2; i++) {                               // near the tail
       const period = 3.8 * (0.88 + 0.24 * rnd());
       add({
-        o: [C.CATCH.x - 4.0 + 0.5 * sym(), C.CATCH.y - 21.5 + 1.0 * sym(), C.CATCH.z + 2.2 + 0.8 * sym()],
+        o: [HOME.x + VENTS[1][0] + 0.5 * sym(), HOME.y + VENTS[1][1] + 1.0 * sym(), HOME.z + VENTS[1][2] + 0.8 * sym()],
         v: [-4.5 - 3 * rnd(), -4.0 - 2.5 * rnd(), 2.5 + 2 * sym()],
         t0: tv + 0.6 + period * (i + rnd()) / nV2, life: period * 0.98, period, tEnd: 1e6,
         s0: 1.1 + 0.5 * rnd(), s1: 7 + 3.5 * rnd(), drag: 1.3, buoy: -0.9 - 0.4 * rnd(),
@@ -924,14 +944,15 @@ void main() {
 
   // a) engine light. It stays in the scene at intensity 0 when the engines are
   //    off: toggling a light's visibility would recompile every lit material.
-  const light = new THREE.PointLight(0xffb38a, 0, 900, 2);
+  const light = opts.light || new THREE.PointLight(0xffb38a, 0, 900, 2);
   light.name = 'fxEngineLight';
   light.castShadow = false;
   light.position.copy(restEngine);
 
   const world = new THREE.Group();
   world.name = 'fxWorld';
-  world.add(particles, light);
+  world.add(particles);
+  if (!opts.light) world.add(light);
   world.userData.engineLightPeak = TUNE.engineLightPeak;   // the host may retune this number at any time
 
   const flareEnv = (p) => (p > 0.0005 && p < 0.9995 ? sstep(0.0, 0.12, p) * (1 - sstep(0.4, 0.95, p)) : 0);
@@ -947,7 +968,7 @@ void main() {
 
     enginePosAt(t, vE);
     exhaustDirAt(t, vD);
-    const len = C.SHIP.plumeMax * Math.pow(thr, 0.8);
+    const len = PLUME_MAX * Math.pow(thr, 0.8);
 
     // engine light: follows the engine cluster, standing off down the flame at
     // its bright middle (a point light sitting in the engine bay would only
@@ -969,5 +990,8 @@ void main() {
     particles.visible = partTable.count > 0 && t >= partTable.tFirst - 0.05;
   }
 
-  return { world, createPlume, update };
+  // while another vehicle has the stage: its own effects drive the shared light
+  function hide() { particles.visible = false; }
+
+  return { world, light, createPlume, update, hide };
 }
