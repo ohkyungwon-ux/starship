@@ -1,47 +1,65 @@
-# 16차 비행 이중 포획: 설계
-
-2026년 12월 스타십 16차 비행에서는 같은 타워가 부스터를 잡고, 다음 날 우주선까지 잡았습니다.
-40초짜리 우주선 포획 장면 앞에 부스터 포획 장면을 붙여 이 흐름을 재현합니다.
+# 16차 비행 연출: 설계와 근거
 
 ## 정한 것
 
-- **장 두 개, 시간축도 두 개.** 1장(부스터, 30초)과 2장(우주선, 40초)은 각자 0초에서 시작합니다. 한 줄로 잇는 방법도 있었지만, 그러면
+- **비행 순서대로 다섯 장, 시간축도 다섯 개.** 장마다 0초에서 시작하고 화면에는 비행 시각(T+)을 함께 보여 줍니다. 한 줄로 이으면
   `C.T`를 읽는 CFD 궤적(`cad/out/trajectory.json`)과 녹화 스크립트의 시각이 모두 밀립니다.
-- **2장은 바꾸지 않습니다.** `src/05_choreo.js`와 `C.T`는 그대로이고, `tests/`가 궤적 파일과 일치하는지 확인합니다.
-- **페이지를 열면 2장의 마지막 구도(원본 사진)**가 보이고, "처음부터 재생"은 1장부터 이어서 재생합니다.
-- **장면 사이에는 "다음 날" 카드**가 나오고 빈 발사대로 넘어갑니다.
+- **우주선 포획(5장)의 궤적은 바꾸지 않습니다.** `src/05_choreo.js`와 `C.T`는 그대로이고, `tests/`가 궤적 파일과 일치하는지 확인합니다.
+- **타워마다 한 단씩 잡습니다.** 1번 타워(원점)에서 발사해 우주선을 잡고, 부스터는 2번 타워(동쪽 192 m, 북쪽 285 m)가 잡아 5장이 끝날 때까지 걸려 있습니다.
+  그래서 5장 마지막 구도는 원본 사진과 달리 2번 타워의 팔이 올라가 있고 부스터가 보입니다.
+- **페이지를 열면 5장의 마지막 구도**가 보이고, "처음부터 재생"은 발사부터 이어서 재생합니다.
+- **2장과 4장은 발사장과 떨어진 좌표에서 그립니다.** 화면의 고도와 속도는 따로 계산한 값입니다.
+
+## 시각표 대조
+
+[SpaceX 16차 비행 페이지](https://www.spacex.com/launches/starship-flight-16)의 시각표입니다(모두 근사값이라고 적혀 있음).
+
+| 사건 | SpaceX | 이 장면 |
+|---|---|---|
+| 부스터 점화 명령 | T−0:03 | T−0:03 |
+| 최대 동압 | T+0:58 | 장면 밖 (1장은 T+0:30까지) |
+| 부스터 엔진 대부분 정지 | T+2:18 | T+2:18 |
+| 핫스테이징 | T+2:20 | T+2:20 |
+| 되돌아가기 연소 시작 / 끝 | T+2:25 / 3:02 | T+2:25 / 장면 밖 |
+| 부스터 착륙 연소 / 포획 | T+6:04 / 6:29 | T+6:04 / 6:29 |
+| 궤도 진입 연소 | T+25:56 ~ 26:16 | 1초 이내 |
+| 위성 배치 | T+34:47 ~ 1:15:10 | 같음, 303배 빨리 감기 |
+| 궤도 이탈 연소 | T+21:35:27 ~ 21:35:37 | 1초 이내 |
+| 재진입 | T+22:10:01 | T+22:10:01, 50배 빨리 감기 |
+| 우주선 착륙 연소 / 포획 | T+22:31:51 / 22:32:09 | 연소를 T+22:31:51에 맞춤, 포획은 1초 이내 |
 
 ## 근거가 있는 값과 연출값
 
 | 항목 | 구분 |
 |---|---|
-| 부스터와 우주선을 같은 타워가 하루 간격으로 포획 | 보도 |
-| 부스터를 다음 날 아침 발사대에서 옮김 | 보도 한 곳 |
-| 그리드 핀 3개, 일체형 핫스테이징 링 | 보도 |
-| 길이 72.3 m, 지름 9 m, 엔진 33기 | 공개 제원 (따로 대조하지 않음) |
-| 착륙 연소 13기 → 3기, 점화 고도와 시각, 접근 방향, 기울기 | **연출값** |
-| 핀 배치: 좌, 우, 타워 반대쪽 (90/90/180°) | 보도 |
-| 핀 크기 6.1 × 3.1 m | **추정.** 이전 세대 약 5 × 2.5 m, 새 핀은 "50% 더 크다"는 보도를 넓이로 해석. 길이로 해석하면 7.5 × 3.75 m |
-| 핀의 높이, 포획 높이, 팔을 닫는 시각 | **연출값** |
+| 사건의 시각, 엔진 33기·6기, 위성 24기, 궤도 연소는 엔진 1기 | SpaceX |
+| 전체 124 m, 부스터 72 m, 우주선 52 m, 지름 9 m, 추력 8,240 tf, 추진제 3,650 t와 1,600 t | SpaceX |
+| 부스터를 2번 타워가 포획 | SpaceX |
+| 우주선도 2번 타워가 포획 | 보도 |
+| 1번 타워에서 발사, 1번 타워가 우주선을 포획 | **연출** (실제와 다름) |
+| 1장의 속도와 고도 | 계산. 빈 무게와 화물 450 t, 비추력 335초, 항력 계수 0.5는 **가정값** |
+| 2장과 4장의 고도, 속도, 자세, 빛, 지구의 구름 | **연출값** |
+| 착륙 연소 13기 → 3기, 부스터 접근 경로, 기울기, 팔을 닫는 시각 | **연출값** |
+| 부스터의 구간별 크기 | 사진 측정 ([`dimensions.md`](dimensions.md)) |
 
 ## 코드
 
 | 파일 | 역할 |
 |---|---|
-| `src/06_booster_choreo.js` | 1장의 궤적·자세·엔진·핀 (키프레임) |
+| `src/06_booster_choreo.js` | 3장의 궤적·자세·엔진·핀 |
+| `src/07_flight_choreo.js` | 1·2·4장의 움직임, 발사 계산, 비행 시각 |
+| `src/30_site.js` | 두 타워의 팔을 따로 움직임 |
 | `src/45_booster.js` | 부스터 모델 |
-| `src/82_booster_cameras.js` | 1장의 카메라와 컷 |
-| `src/86_booster_panel.js` | 1장의 계기 패널 |
-| `src/50_fx.js`, `70_audio.js`, `80_cameras.js` | 다른 시간축과 기체를 받을 수 있게 인자만 추가 |
-| `src/90_main.js` | 장 전환 |
+| `src/47_space.js` | 지구와 검은 하늘, 진공 속 불꽃, 플라스마, 위성 |
+| `src/82_booster_cameras.js`, `84_flight_cameras.js` | 카메라와 컷 |
+| `src/86_booster_panel.js`, `87_flight_panel.js` | 계기 패널 |
+| `src/90_main.js` | 다섯 장의 정의와 전환 |
 
 범위 밖: 부스터 CFD, mp4 재녹화.
 
-## 참고한 보도
+## 참고한 자료
 
-원문 접속이 막혀 검색 요약으로만 확인했습니다.
+SpaceX 두 페이지는 원문을 읽었고, 아래 보도는 접속이 막혀 검색 요약으로만 확인했습니다.
 
-- 이중 포획: [The Next Web](https://thenextweb.com/news/starship-flight-16-booster-catch-ship-tuesday-operational), [Space.com](https://www.space.com/space-exploration/launches-spacecraft/spacex-starship-flight-16-ship-upper-stage-chopsticks-catch-starbase)
-- 부스터 이동: [visit-starbase.com](https://visit-starbase.com/flights/16)
-- 핀 크기: [Wccftech](https://wccftech.com/spacex-reveals-humongous-grid-fins-to-catch-worlds-largest-rocket-with-the-launch-tower/), [Digital Trends](https://www.digitaltrends.com/space/spacex-super-heavy-new-grid-fin/)
-- 핀 배치와 높이: [SpaceX Super Heavy (Wikipedia)](https://en.wikipedia.org/wiki/SpaceX_Super_Heavy)
+- 이중 포획: [The Next Web](https://thenextweb.com/news/starship-flight-16-booster-catch-ship-tuesday-operational), [Space.com](https://www.space.com/space-exploration/launches-spacecraft/spacex-starship-flight-16-ship-upper-stage-chopsticks-catch-starbase), [visit-starbase.com](https://visit-starbase.com/flights/16)
+- 핀 배치: [SpaceX Super Heavy (Wikipedia)](https://en.wikipedia.org/wiki/SpaceX_Super_Heavy)

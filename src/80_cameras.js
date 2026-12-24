@@ -122,6 +122,8 @@ function createCameras(ctx, choreo, opts) {
   // (slabs lying on the ground, lattice members) holds its depth precision.
   const NEAR = opts ? opts.near : { photo: 15, track: 40, drone: 20, orbit: 5, onboard: 0.4, tower: 1, pad: 0.5 };
 
+  const SPACE = !!(opts && opts.space);                   // far above the site: no ground, no photographer
+
   // Viewer-controlled orbit around the vehicle.
   const free = { yaw: -0.55, pitch: 0.12, dist: 210, fov: 38 };
 
@@ -159,7 +161,7 @@ function createCameras(ctx, choreo, opts) {
     const rig = name === 'auto' ? shotAt(t) : name;
     camera.aspect = aspect;
 
-    if (rig === 'photo') {
+    if (rig === 'photo' && !SPACE) {
       // The photographer's tripod: the frame the reference picture was taken with.
       const sway = 0.012 * DEG;
       camera.position.set(P.x, P.y, P.z);
@@ -178,7 +180,7 @@ function createCameras(ctx, choreo, opts) {
       const cp = Math.cos(free.pitch);
       tgt.copy(pose.pos);
       pos.set(tgt.x + free.dist * cp * Math.sin(free.yaw), tgt.y + free.dist * Math.sin(free.pitch), tgt.z + free.dist * cp * Math.cos(free.yaw));
-      if (pos.y < 1.5) pos.y = 1.5;
+      if (pos.y < 1.5 && !SPACE) pos.y = 1.5;
       up.set(0, 1, 0);
       fov = free.fov;
     } else {

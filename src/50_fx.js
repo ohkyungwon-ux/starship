@@ -9,7 +9,7 @@
 //   createFX(ctx, opts) -> { world, light, createPlume(ship, opts), update(state), hide() }
 //
 // opts (all optional) point the same effects at another vehicle and timeline: choreo, T, home (body centre on the
-// arms), engineY, plumeMax, vents ([x, y, z] offsets from home), haze (strength of the exhaust haze), and light
+// arms), engineY, plumeMax, mount, pad, vents ([x, y, z] offsets from home), haze (strength of the exhaust haze), and light
 // (share an existing engine light: adding one per vehicle would make every lit material pay for both).
 // ─────────────────────────────────────────────────────────────────────────────
 function createFX(ctx, opts) {
@@ -22,6 +22,8 @@ function createFX(ctx, opts) {
   const PLUME_MAX = opts.plumeMax || C.SHIP.plumeMax;
   const VENTS = opts.vents || [[-4.6, 4, 0], [-4.0, -21.5, 2.2]];
   const HAZE = opts.haze || 1;
+  const M = opts.mount || C.MOUNT;                         // the pad cloud rolls off this mount
+  const PAD = opts.pad || null;                            // { from, to, power }: a launch's cloud instead of a catch's
   const low = !!(ctx.quality && ctx.quality.tier === 'low');
   const cache = ctx.cache || (ctx.cache = {});
   const NOISE = ctx.glsl.noise;
@@ -821,13 +823,12 @@ void main() {
 
     // d) pad cloud: steam and dust rolling out from the launch mount
     const nPad = low ? 150 : 300;
-    const M = C.MOUNT;
-    const tA = T.CATCH - 7.0;
-    const tB = T.CUTOFF + 0.5;
+    const tA = PAD ? PAD.from : T.CATCH - 7.0;
+    const tB = PAD ? PAD.to : T.CUTOFF + 0.5;
     for (let i = 0; i < nPad; i++) {
-      const x = Math.pow((i + rnd()) / nPad, 0.55);              // births crowd toward the catch
+      const x = Math.pow((i + rnd()) / nPad, PAD ? 1.3 : 0.55);  // births crowd toward the catch (or the start of a launch)
       const tb = tA + (tB - tA) * x;
-      const strength = 0.35 + 0.65 * x;
+      const strength = PAD ? PAD.power * (1 - 0.5 * x) : 0.35 + 0.65 * x;
       const az = rnd() * Math.PI * 2;
       const finger = 0.72 + 0.56 * (0.5 + 0.5 * Math.sin(az * 3.0 + 1.3)) * (0.6 + 0.4 * rnd());
       const fromTop = rnd() < 0.22;                              // some of it spills off the mount's deck
@@ -840,7 +841,7 @@ void main() {
         t0: tb, life: 11 + 4.5 * rnd() + 1.5 * x, period: 0, tEnd: 1e6,
         s0: 7 + 5 * rnd(), s1: (28 + 22 * rnd()) * (0.75 + 0.25 * strength),
         drag: 0.5 + 0.25 * rnd(), buoy: 0.5 + 1.0 * rnd(),
-        seed: 10 * rnd(), alpha: (0.15 + 0.12 * rnd()) * Math.sqrt(strength), fin: 0.05, fout: 0.35,
+        seed: 10 * rnd(), alpha: (PAD ? 1.25 : 1) * (0.15 + 0.12 * rnd()) * Math.sqrt(strength), fin: 0.05, fout: 0.35,
         ero: 0.05 + 0.08 * rnd(), vent: 0, meander: 0.7, flameK: 1.0,
         cA: [0.74, 0.68, 0.60], em: 0, cB: [0.82, 0.83, 0.84], windK: 1, soft: 0,
       });

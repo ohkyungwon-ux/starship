@@ -1,18 +1,20 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// 06_booster_choreo.js — chapter 1: where the booster is, and how it is posed,
-// at every moment of its 30 seconds.
+// 06_booster_choreo.js — chapter 3: where the booster is, and how it is posed,
+// at every moment of its 37 seconds.
 //
 // Animation, not simulation, like 05_choreo.js. The sink-rate curve and the
 // sideways path are authored by hand. The lean is then read off that path (a
 // vehicle held up by its engines leans the way it is being pushed), so that the
 // picture hangs together; no guidance or vehicle model is solved.
 //
-// The booster comes in from the sea (+X), the open end of the arms.
+// The booster comes in from the sea (+X), the open end of tower B's arms. The path is worked out as if that tower
+// stood at the origin (as tower A does) and shifted to it on the way out.
 // ─────────────────────────────────────────────────────────────────────────────
 
 function createBoosterChoreo(ctx) {
   const B = C.BOOSTER, T = B.T, PIN = B.catchPinY, G0 = 9.81;
-  const XC = C.CATCH.x, YC = C.ARM_TOP_Y - PIN;                 // body centre once it hangs on the arms
+  const BX = C.TOWER_B.x, BZ = C.TOWER_B.z;
+  const XC = C.CATCH.x, YC = C.TOWER_B.armTopY - PIN;           // body centre once it hangs on the arms
 
   // piecewise-smooth keyed scalar: pairs [t, value]
   const keyed = (pairs) => (t) => {
@@ -26,8 +28,8 @@ function createBoosterChoreo(ctx) {
   // ── path, tabulated once at 200 steps a second ──
   const RATE = 200, N = Math.round(T.CATCH * RATE);
   // deceleration (m/s²) by stage; scaled below so that the sink rate runs from V0 to V_TOUCH exactly
-  const V0 = 205, V_TOUCH = 0.5;
-  const brake = keyed([[0, 0.4], [4.9, 1.2], [6.6, 33], [9.6, 31], [12.0, 8], [14.0, 2.1], [18.5, 1.1], [21.6, 1.0], [T.CATCH, 0.5]]);
+  const V0 = 230, V_TOUCH = 0.5;
+  const brake = keyed([[0, 0.4], [4.9, 1.2], [6.6, 33], [10.4, 31], [13.2, 8], [15.6, 2.0], [22.5, 0.9], [28.2, 0.8], [T.CATCH, 0.4]]);
   const yTab = new Float64Array(N + 1), vTab = new Float64Array(N + 1);
   {
     let sum = 0;
@@ -39,7 +41,7 @@ function createBoosterChoreo(ctx) {
     for (let i = N; i > 0; i--) yTab[i - 1] = yTab[i] + 0.5 * (vTab[i] + vTab[i - 1]) / RATE;
   }
   // sideways: a long glide that levels off beside the tower, then the slide in between the arms
-  const SIDE_END = 13.5, SLIDE0 = 10.0, SLIDE1 = 20.6;
+  const SIDE_END = 15.0, SLIDE0 = 11.0, SLIDE1 = 26.6;
   const quintic = (u) => { u = clamp01(u); return u * u * u * (u * (6 * u - 15) + 10); };
   const xAt = (t) => XC + 230 * Math.pow(1 - clamp01(t / SIDE_END), 3) + 58 * (1 - quintic((t - SLIDE0) / (SLIDE1 - SLIDE0)));
 
@@ -79,7 +81,7 @@ function createBoosterChoreo(ctx) {
   }
 
   // ── engines ──
-  const centreLevel = keyed([[T.IGNITE, 0.85], [T.DOWN - 0.6, 0.9], [T.DOWN + 0.6, 0.72], [16, 0.60], [20.5, 0.55], [T.CATCH, 0.42]]);
+  const centreLevel = keyed([[T.IGNITE, 0.85], [T.DOWN - 0.6, 0.9], [T.DOWN + 0.6, 0.72], [18, 0.60], [27, 0.55], [T.CATCH, 0.42]]);
   const MID_COUNT = [3, 3, 3, 1];                               // the ring of ten, lit in four groups
   const CENTRE_ON = [0, 1, 2].map((i) => T.IGNITE + i * T.ENGINE_STAGGER);
   const MID_ON = [0, 1, 2, 3].map((i) => T.IGNITE + (3 + i) * T.ENGINE_STAGGER);
@@ -95,7 +97,7 @@ function createBoosterChoreo(ctx) {
       t: 0, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), angle: 0,
       vel: new THREE.Vector3(), speed: 0, altitude: 0, angRate: 0, roll: 0,
       throttle: [0, 0, 0], startup: [0, 0, 0],                  // the three centre engines
-      mid: [0, 0, 0, 0], midStartup: [0, 0, 0, 0],              // the ring of ten, by group
+      mid: [0, 0, 0, 0], midStartup: [0, 0, 0, 0], outer: 0,    // the ring of ten, by group; the outer twenty stay off
       lit: 0, gimbal: 0, fins: [0, 0, 0], arms: 0, caught: 0, vent: 0, phase: 'glide',
     };
   }
@@ -112,7 +114,7 @@ function createBoosterChoreo(ctx) {
     t = clamp(t, 0, T.END);
     p.t = t;
     core(t, c3);
-    p.pos.set(c3[0], c3[1], 0);
+    p.pos.set(c3[0] + BX, c3[1], BZ);
     p.angle = c3[2];
     p.quat.setFromAxisAngle(AX_Z, c3[2] - Math.PI / 2);
 
@@ -138,7 +140,7 @@ function createBoosterChoreo(ctx) {
     p.gimbal = gimbalAt(t);
 
     // grid fins: working hard in the fast fall, stilled well before the arms close under them
-    const busy = 1 - smoothstep(12, 17.5, t);
+    const busy = 1 - smoothstep(14, 22, t);
     p.fins[0] = busy * (6 * Math.sin(1.7 * t + 0.4) + 4 * Math.sin(3.9 * t + 1.0) - 5) * DEG;
     p.fins[1] = busy * (6 * Math.sin(1.7 * t + 0.9) + 4 * Math.sin(3.6 * t + 2.2) + 5) * DEG;
     p.fins[2] = busy * (4 * Math.sin(2.3 * t + 2.0) + 2 * Math.sin(5.2 * t)) * DEG;
@@ -153,7 +155,7 @@ function createBoosterChoreo(ctx) {
   const e3 = [0, 0, 0];
   function enginePos(t, out) {
     core(t, e3);
-    return out.set(e3[0] + Math.cos(e3[2]) * B.engineY, e3[1] + Math.sin(e3[2]) * B.engineY, 0);
+    return out.set(BX + e3[0] + Math.cos(e3[2]) * B.engineY, e3[1] + Math.sin(e3[2]) * B.engineY, BZ);
   }
   function exhaustDir(t, out) {
     core(t, e3);

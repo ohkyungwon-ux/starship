@@ -231,6 +231,9 @@
   .tele .spec dt { grid-column: 1; }
   .tele .spec dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; color: var(--steel); }
   .tele .spec dd + dd { color: var(--text); }
+  .tele .sizes { grid-template-columns: 1fr auto auto auto; }
+  .tele .sizes dd + dd { color: var(--steel); }
+  .tele .sizes dd + dd + dd { color: var(--text); }
   .tele .spec .hd { font-family: var(--font-sans); font-size: 11px; color: var(--muted); }
   .tele .eq { margin: 2px 0 0; font-family: var(--font-mono); font-size: 12px; color: var(--steel); }
   .tele .csv { align-self: flex-start; }
@@ -256,7 +259,8 @@
     .tools { margin-left: 0; }
     /* the scrubber takes a full row of its own above the transport buttons */
     .row.transport { flex-wrap: wrap; row-gap: 2px; }
-    .row.transport .chapters { flex: 0 0 100%; padding: 0; border: 0; }
+    .row.transport .chapters { flex: 0 0 100%; padding: 0; border: 0; gap: 4px; }
+    .chapters .text-btn { flex: 1 1 auto; padding-inline: 6px; font-size: 12px; }
     .row.transport .scrub { order: -1; flex: 0 0 100%; }
     #speed { margin-left: auto; }
   }
@@ -271,12 +275,12 @@
   <header class="slate fades">
     <div>
       <h1>스타십 플립 앤 캐치</h1>
-      <p class="sub"><span id="slateSub">2장 · 다중 노출 사진 한 장을 3D로 다시 세운 재현 영상</span> · <b id="camNow">사진 구도</b></p>
+      <p class="sub"><span id="slateSub">5장 · 다중 노출 사진 한 장을 3D로 다시 세운 재현 영상</span> · <b id="camNow">사진 구도</b></p>
     </div>
     <dl class="readouts" aria-label="애니메이션 경로에서 읽은 값">
-      <div><dt>경과</dt><dd><span id="roT">40.0</span><small>s</small></dd></div>
-      <div><dt>고도</dt><dd><span id="roAlt">92</span><small>m</small></dd></div>
-      <div><dt>속도</dt><dd><span id="roSpd">0</span><small>m/s</small></dd></div>
+      <div><dt>비행 시각</dt><dd><span id="roT">T+0:00</span></dd></div>
+      <div><dt>고도</dt><dd><span id="roAlt">92</span><small id="roAltU">m</small></dd></div>
+      <div><dt>속도</dt><dd><span id="roSpd">0</span><small id="roSpdU">m/s</small></dd></div>
       <div><dt>자세</dt><dd class="att"><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15.5" fill="none" stroke="currentColor" stroke-opacity=".35"/><g id="attG"><path id="attPath" d="M17 4 C19.4 7 20 9.5 20 12 L20 27 L14 27 L14 12 C14 9.5 14.6 7 17 4 Z" fill="currentColor"/></g></svg></dd></div>
       <div><dt>엔진</dt><dd class="lamps" id="lamps"><i></i><i></i><i></i></dd><dd id="roEng" hidden>0기</dd></div>
     </dl>
@@ -284,8 +288,8 @@
 
   <section class="poster" id="poster" aria-label="소개">
     <div class="poster-inner">
-      <h2>부스터를 잡고, 다음 날 우주선까지</h2>
-      <p>스타십 16차 비행의 두 번의 포획을 두 장으로 그렸습니다. 1장은 부스터 30초, 2장은 다중 노출 사진에서 자리와 기울기를 재어 이은 우주선 40초입니다. 지금 보이는 화면이 그 사진의 구도입니다.</p>
+      <h2>발사부터 두 번의 포획까지</h2>
+      <p>스타십 16차 비행의 순서를 따라 발사, 단 분리, 부스터 포획, 궤도와 재진입, 우주선 포획을 다섯 장으로 이었습니다. 부스터는 2번 타워, 우주선은 1번 타워가 잡습니다.</p>
       <button class="play-big" id="playBig" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>처음부터 재생
       </button>
@@ -293,7 +297,7 @@
   </section>
 
   <div class="card" id="card" aria-hidden="true">
-    <p><strong>다음 날</strong>부스터를 치운 발사대로, 이번에는 우주선이 돌아옵니다.</p>
+    <p><strong id="cardTitle"></strong><span id="cardLine"></span></p>
   </div>
 
   <div class="caption fades" id="caption" aria-live="polite" hidden>
@@ -303,8 +307,11 @@
   <div class="band fades" id="band">
     <div class="row transport">
       <div class="chapters" id="chapters" role="group" aria-label="장">
-        <button class="text-btn" type="button" data-chapter="booster" aria-pressed="false" title="부스터 포획, 30초 ([)">1장 부스터</button>
-        <button class="text-btn" type="button" data-chapter="ship" aria-pressed="true" title="우주선 포획, 40초 (])">2장 우주선</button>
+        <button class="text-btn" type="button" data-chapter="launch" aria-pressed="false" title="통합 발사체의 이륙, 36초">발사</button>
+        <button class="text-btn" type="button" data-chapter="staging" aria-pressed="false" title="핫스테이징과 되돌아가기, 32초">단 분리</button>
+        <button class="text-btn" type="button" data-chapter="booster" aria-pressed="false" title="부스터 포획, 2번 타워, 37초">1단 포획</button>
+        <button class="text-btn" type="button" data-chapter="entry" aria-pressed="false" title="위성 배치부터 재진입까지, 38초">궤도·재진입</button>
+        <button class="text-btn" type="button" data-chapter="ship" aria-pressed="true" title="우주선 포획, 1번 타워, 40초">2단 포획</button>
       </div>
       <button class="icon-btn primary" id="play" type="button" aria-label="재생">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path id="playIcon" class="solid" d="M7 4.5v15l13-7.5z"/></svg>
@@ -432,26 +439,28 @@
   </aside>
 
   <aside class="tele" id="teleBooster" aria-label="부스터 계기" hidden></aside>
+  <aside class="tele" id="teleFlight" aria-label="비행 계기" hidden></aside>
 
   <aside class="info" id="info" role="dialog" aria-label="정보와 조작법" hidden>
     <h2>이 장면에 대해</h2>
-    <p>스타십 16차 비행처럼 한 타워가 부스터와 우주선을 하루 간격으로 잡는 과정을 그린 연출 애니메이션입니다.</p>
-    <p><b>1장(부스터)</b>은 보도로 확인한 순서만 따릅니다. 점화 시각과 엔진 수, 접근 경로, 기울기, 핀의 크기는 확인하지 못해 연출로 정한 값입니다.</p>
-    <p><b>2장(우주선)</b>은 실제 사진 한 장과 중계 화면을 참고했습니다. 사진 속 열다섯 개 노출의 위치와 기울기를 재서 곡선으로 이었고, 그 사이의 빠르기는 손으로 정했습니다.</p>
-    <p>물리 시뮬레이션이 아닙니다. 화면의 고도와 속도는 이 애니메이션 경로에서 읽은 값이며 실제 비행 기록이 아닙니다. 비공식 팬 작업입니다.</p>
+    <p>스타십 16차 비행(2026년 12월 21일 발사)의 순서를 따라 만든 연출 애니메이션입니다. 비공식 팬 작업이며, 실제 비행 기록이 아닙니다.</p>
+    <p><b>시각(T+)</b>은 SpaceX가 공개한 시각표를 따릅니다. 장 사이의 시간은 건너뛰고, 4장 안에서는 빨리 감습니다.</p>
+    <p><b>1장(발사)</b>의 속도와 고도는 공개된 추력과 추진제량으로 계산했습니다. 기체 무게, 비추력, 항력은 가정값이고 방향은 정해 둔 것입니다. 2–4장의 고도, 속도, 자세는 모두 연출값입니다.</p>
+    <p><b>타워</b>는 실제와 다릅니다. 실제 16차 비행은 2번 발사대 한 곳에서 발사하고 두 번 다 그 타워로 잡았습니다. 여기서는 1번 타워에서 발사해 우주선을 잡고, 부스터는 2번 타워가 잡습니다.</p>
+    <p><b>5장(우주선 포획)</b>은 다중 노출 사진 속 열다섯 개 노출의 위치와 기울기를 재서 곡선으로 이은 것입니다. 사진과 달리 2번 타워에는 앞서 잡은 부스터가 걸려 있습니다.</p>
     <p>계기 패널의 제어 시퀀스, 포획탑 평면도, 접촉 점검, 제원 대조, 참고 계산은 별도의 포획 시뮬레이터에서 쓰는 구성을 옮겨 온 것입니다. 표시만 옮겼고, 운동 방정식이나 제어 법칙을 풀지는 않습니다.</p>
     <h3>조작</h3>
     <dl>
       <dt>Space</dt><dd>재생 / 일시정지</dd>
       <dt>← →</dt><dd>1초 이동 (Shift와 함께 0.1초)</dd>
-      <dt>[ · ]</dt><dd>1장 · 2장으로 가기</dd>
+      <dt>[ · ]</dt><dd>앞 장 · 다음 장으로 가기</dd>
       <dt>1 – 9</dt><dd>카메라 바꾸기</dd>
       <dt>G · T</dt><dd>다중 노출 (끔 → 지나온 자리 → 전체) · 계기 패널</dd>
       <dt>M · F · H</dt><dd>소리 · 전체 화면 · 화면 글자 숨기기</dd>
       <dt>끌기 · 휠</dt><dd>자유 시점으로 돌리기 · 당기기</dd>
     </dl>
     <h3>눈금 읽기</h3>
-    <p>재생 막대의 세로 눈금은 장면이 바뀌는 때, 2장에서 그 위의 점 열다섯 개는 사진에 찍힌 노출 순간입니다.</p>
+    <p>재생 막대의 세로 눈금은 장면이 바뀌는 때, 5장에서 그 위의 점 열다섯 개는 사진에 찍힌 노출 순간입니다.</p>
   </aside>
 
   <div class="veil" id="loading"><p><strong>장면을 준비하는 중</strong>하늘과 발사장을 그리고 있습니다.</p></div>

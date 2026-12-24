@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// 86_booster_panel.js — chapter 1's instrument panel.
+// 86_booster_panel.js — chapter 3's instrument panel.
 //
 //   createBoosterPanel(root, choreo, onSeek) -> { paint(pose), redraw() }
 //
@@ -47,7 +47,7 @@ function createBoosterPanel(root, choreo, onSeek) {
     [0, '무동력 하강', '그리드 핀으로 자세를 잡으며 낙하'],
     [T.IGNITE, '13기 점화', '가운데 3기와 안쪽 고리 10기'],
     [T.DOWN, '3기로 전환', '안쪽 고리 10기 정지'],
-    [13.5, '타워 쪽으로 이동', '바다 쪽에서 두 팔 사이로 들어감'],
+    [15.0, '타워 쪽으로 이동', '바다 쪽에서 두 팔 사이로 들어감'],
     [T.CATCH - 5.6, '팔 닫기', '핀 아래로 레일이 들어옴'],
     [T.CATCH, '접촉', '두 핀의 받침이 레일에 닿음'],
     [T.CUTOFF, '모두 정지', '팔에 실린 뒤'],
@@ -90,12 +90,22 @@ function createBoosterPanel(root, choreo, onSeek) {
   const ref = section('제원');
   const dl = el('dl', 'spec');
   [['항목', '공개값', '이 장면'], ['길이', '72.3 m', B.length + ' m'], ['지름', '9 m', 2 * B.radius + ' m'], ['엔진', '33', '33'], ['그리드 핀', '3', '3'], ['핀 크기 *', '–', B.finSpan + ' × ' + B.finWidth + ' m'],
-    ['착륙 연소 *', '–', '13 → 3기'], ['받침 높이 (바닥 기준) *', '–', (B.length / 2 + B.catchPinY).toFixed(1) + ' m']].forEach((r, i) => {
+    ['착륙 연소 *', '–', '13 → 3기'], ['받침 높이 (노즐 끝 기준) *', '–', (B.length / 2 + B.catchPinY).toFixed(1) + ' m']].forEach((r, i) => {
     dl.append(el('dt', i ? '' : 'hd', r[0]), el('dd', i ? '' : 'hd', r[1]), el('dd', i ? '' : 'hd', r[2]));
   });
   ref.s.appendChild(dl);
-  legend(ref.s, '* 표는 공개된 수치를 찾지 못해 연출로 정한 값입니다. 핀 크기는 이전 세대(약 5 × 2.5 m)보다 넓이가 50% 크다고 보고 추정했습니다.');
-  root.appendChild(el('p', 'note', '그래프는 0–' + END + '초 전체이고 흰 선이 지금입니다. 점화 시각, 고도, 속도, 기울기는 모두 연출값이며 실제 비행 자료가 아닙니다.'));
+  legend(ref.s, '* 표는 공개된 수치를 찾지 못해 연출로 정한 값입니다. 핀 크기와 높이는 실물 사진에서 지름 9 m를 자로 삼아 잰 추정값입니다.');
+  // ── the booster measured piece by piece (docs/dimensions.md) ──
+  const cut = section('구간별 크기 대조'), dl2 = el('dl', 'spec sizes');
+  const H = B.length / 2, m = (v, d) => v.toFixed(d === undefined ? 1 : d) + ' m';
+  [['구간', '사진', '공개 측정', '이 장면'], ['전체 (노즐 포함)', '72–73 m', '72.3 m', m(B.length)], ['분리부 트러스', '약 3 m', '4.0 m', m(H - B.hullTopY)],
+    ['핀 길이', '3.8 m', '3.9 m', m(B.finSpan)], ['핀 폭', '3.4 m', '3.5 m', m(B.finWidth)], ['핀 두께', '0.4 m', '0.5 m', m(B.finDepth)], ['핀 높이 (위에서)', '6.6 m', '6.9 m', m(H - B.finY)],
+    ['낮은 덮개 위끝', '27 m', '28.8 m', m(H - 7.6)], ['검은 꼬리', '4.8 m', '4.95 m', '4.95 m'], ['바깥 노즐 폭', '9.9 m', '10.1 m', m(2 * (4.3 + 0.65))]].forEach((r, i) => {
+    r.forEach((v, k) => dl2.append(el(k ? 'dd' : 'dt', i ? '' : 'hd', v)));
+  });
+  cut.s.appendChild(dl2);
+  legend(cut.s, '사진은 지름 9 m를 자로 삼아 잰 값이라 올려다본 각도만큼 오차가 있습니다. 공개 측정은 SpaceX가 아니라 동호인이 사진으로 잰 자료입니다.');
+  root.appendChild(el('p', 'note', '그래프는 0–' + END + '초 전체이고 흰 선이 지금입니다. 점화에서 접촉까지의 25초는 SpaceX가 공개한 시각표를 따랐고, 고도, 속도, 기울기는 연출값이며 실제 비행 자료가 아닙니다.'));
 
   // ── drawing ──
   function surface(cv) {
@@ -131,9 +141,9 @@ function createBoosterPanel(root, choreo, onSeek) {
     const s = surface(map);
     if (!s) return;
     mapKey = key;
-    const { g, w, h } = s, k = (h - 14) / 9.6, flame = css('--flame'), line = css('--muted');
+    const { g, w, h } = s, k = (h - 14) / 10.4, flame = css('--flame'), line = css('--muted');
     g.translate(w / 2, h / 2);
-    g.strokeStyle = line; g.lineWidth = 1; g.beginPath(); g.arc(0, 0, 4.5 * k, 0, 6.2832); g.stroke();
+    g.strokeStyle = line; g.lineWidth = 1; g.beginPath(); g.arc(0, 0, 4.9 * k, 0, 6.2832); g.stroke();
     const dot = (n, r, off, level) => {
       for (let i = 0; i < n; i++) {
         const a = (i / n + off) * 6.2832, v = level(i);
@@ -143,9 +153,9 @@ function createBoosterPanel(root, choreo, onSeek) {
       }
       g.globalAlpha = 1;
     };
-    dot(3, 0.95, 0.5, (i) => p.throttle[i]);
-    dot(10, 2.42, 0.05, (i) => p.mid[Math.floor(i / 3)]);
-    dot(20, 3.86, 0, () => 0);
+    dot(3, 1.1, 0.5, (i) => p.throttle[i]);
+    dot(10, 2.5, 0.05, (i) => p.mid[Math.floor(i / 3)]);
+    dot(20, 4.3, 0.025, () => 0);
   }
 
   let drawn = false, now = -1;
@@ -160,13 +170,13 @@ function createBoosterPanel(root, choreo, onSeek) {
     put(eng.state, p.lit ? p.lit + '기 연소' : t < T.IGNITE ? '점화 전' : '정지');
     drawMap(p);
     put(rCentre, pct(Math.max(...p.throttle))); put(rMid, pct(Math.max(...p.mid))); put(rGim, signed(p.gimbal / DEG, 1) + '°');
-    put(fin.state, t < 12 ? '자세 제어' : t < 17.5 ? '움직임 줄임' : '수평 고정');
+    put(fin.state, t < 14 ? '자세 제어' : t < 22 ? '움직임 줄임' : '수평 고정');
     rFin.forEach((r, i) => put(r, signed(p.fins[i] / DEG, 1) + '°'));
     const open = armOpen(p), gap = pinGap(p);
     put(tow.state, t >= T.CATCH ? '하중 지지' : p.arms > 0.98 ? '닫힘 · 접촉 대기' : p.arms > 0.02 ? '닫는 중' : '개방 대기');
     put(rArm, open.toFixed(1) + '° · ' + open.toFixed(1) + '°');
     put(rPin, t >= T.CATCH ? '0.0 m · 닿음' : signed(gap, 1) + ' m');
-    put(rOff, Math.abs(p.pos.x - C.CATCH.x).toFixed(1) + ' m');
+    put(rOff, Math.abs(p.pos.x - C.TOWER_B.x - C.CATCH.x).toFixed(1) + ' m');
     put(rAlt, Math.round(p.altitude) + ' m'); put(rSink, signed(-p.vel.y, 1).replace('+', '') + ' m/s'); put(rLean, signed(p.angle / DEG - 90, 1) + '°');
   }
   return { paint, redraw() { drawn = false; mapKey = ''; } };

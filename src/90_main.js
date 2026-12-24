@@ -74,25 +74,54 @@ async function boot() {
   const post = safe('post', () => createPost(ctx), fallbackPost);
   const audio = safe('audio', () => createAudio(ctx), { enable() {}, disable() {}, isEnabled: () => false, update() {}, setTimeline() {} });
 
-  // chapter 1's vehicle, on its own timeline (06_booster_choreo.js)
+  // the booster and its catch at tower B, on a timeline of its own (06_booster_choreo.js)
   const BT = C.BOOSTER.T;
   const boosterChoreo = createBoosterChoreo(ctx);
   const booster = safe('booster', () => createBooster(ctx), null) || {
-    group: grp(), setFins() {}, setGlow() {}, nozzleRadius: 0.6, engineAnchors: ship.engineAnchors, midAnchors: null,
+    group: grp(), setFins() {}, setGlow() {}, nozzleRadius: 0.6, engineAnchors: ship.engineAnchors, midAnchors: null, outerAnchors: null,
   };
   const boosterFx = safe('booster fx', () => createFX(ctx, {
-    choreo: boosterChoreo, T: BT, home: new THREE.Vector3(C.CATCH.x, C.ARM_TOP_Y - C.BOOSTER.catchPinY, 0),
+    choreo: boosterChoreo, T: BT, home: new THREE.Vector3(C.TOWER_B.x + C.CATCH.x, C.TOWER_B.armTopY - C.BOOSTER.catchPinY, C.TOWER_B.z),
+    mount: { x: C.TOWER_B.x + C.MOUNT.x, z: C.TOWER_B.z, topY: C.MOUNT.topY, radius: C.MOUNT.radius },
     engineY: C.BOOSTER.engineY, plumeMax: C.BOOSTER.plumeMax, vents: [[4.7, 30, 0], [4.7, -27, 1.5]], haze: 1.6, light: fx.light,
   }), { world: grp(), createPlume: stubPlume, update() {}, hide() {} });
   // The centre engines burn as one plume, the ring of ten as four more (three jets each, the last one alone),
   // all drawing together on the hull's axis as they leave the vehicle.
+  const jetPlume = (from, anchors, gain) => {
+    const pl = from.createPlume({ engineAnchors: anchors, nozzleRadius: booster.nozzleRadius }, { mid: [0, 0], gain });
+    booster.group.add(pl.group); return pl;
+  };
+  const ringOf3 = (list, k) => [0, 1, 2].map((j) => list[Math.min(list.length - 1, 3 * k + j)]);
   const boosterPlumes = safe('booster plume', () => {
-    const jets = (anchors, gain) => boosterFx.createPlume({ engineAnchors: anchors, nozzleRadius: booster.nozzleRadius }, { mid: [0, 0], gain });
-    const list = [jets(booster.engineAnchors, 0.75)];
-    for (let k = 0; booster.midAnchors && k < 4; k++) list.push(jets([0, 1, 2].map((j) => booster.midAnchors[Math.min(9, 3 * k + j)]), k < 3 ? 0.3 : 0.1));
-    list.forEach((p) => booster.group.add(p.group));
+    const list = [jetPlume(boosterFx, booster.engineAnchors, 0.75)];
+    for (let k = 0; booster.midAnchors && k < 4; k++) list.push(jetPlume(boosterFx, ringOf3(booster.midAnchors, k), k < 3 ? 0.3 : 0.1));
     return list;
   }, []);
+
+  // the launch: all 33 engines, in twelve such plumes, and a cloud off mount A
+  const LT = C.FLIGHT.LAUNCH, launchChoreo = createLaunchChoreo();
+  const launchFx = safe('launch fx', () => createFX(ctx, {
+    choreo: launchChoreo, T: LT, engineY: C.BOOSTER.engineY, plumeMax: 125, haze: 2.4, light: fx.light, pad: { from: LT.IGNITE, to: LT.LIFTOFF + 7, power: 2.1 },
+  }), { world: grp(), createPlume: stubPlume, update() {}, hide() {} });
+  if (launchFx.world.userData) launchFx.world.userData.engineLightPeak = 4.5e4;
+  const launchPlumes = safe('launch plume', () => {
+    const list = [[jetPlume(launchFx, booster.engineAnchors, 0.5), 0]];
+    for (let k = 0; booster.midAnchors && k < 4; k++) list.push([jetPlume(launchFx, ringOf3(booster.midAnchors, k), k < 3 ? 0.22 : 0.08), 1]);
+    for (let k = 0; booster.outerAnchors && k < 7; k++) list.push([jetPlume(launchFx, ringOf3(booster.outerAnchors, k), k < 6 ? 0.2 : 0.13), 2]);
+    return list;
+  }, []);
+
+  // chapters 2 and 4: far above the site (47_space.js)
+  const space = safe('space', () => createSpace(ctx), { world: grp(), update() {} });
+  const noFlame = { group: grp(), set() {} };
+  const vacBooster = safe('vacuum plume', () => createVacuumPlume(ctx, 4.6, 190, [0.75, 0.62, 1.1]), noFlame);
+  const vacShip = safe('vacuum plume', () => createVacuumPlume(ctx, 3.6, 150, [0.55, 0.62, 1.2]), noFlame);
+  const vacOne = safe('vacuum plume', () => createVacuumPlume(ctx, 0.75, 90, [0.6, 0.65, 1.2]), noFlame);
+  vacBooster.group.position.y = C.BOOSTER.engineY; booster.group.add(vacBooster.group);
+  vacShip.group.position.y = C.SHIP.engineY; ship.group.add(vacShip.group);
+  vacOne.group.position.copy(ship.engineAnchors[0]); ship.group.add(vacOne.group);
+  const plasma = safe('plasma', () => createPlasma(ctx), noFlame), payload = safe('payload', () => createPayload(ctx), noFlame);
+  ship.group.add(plasma.group, payload.group);
 
   // image-based light: the sky dome, captured once
   try {
@@ -104,7 +133,8 @@ async function boot() {
     pmrem.dispose();
   } catch (e) { console.error('[cine] environment light failed:', e); problems.push('environment'); }
 
-  scene.add(sky.mesh, ground.group, site.group, ship.group, fx.world, booster.group, boosterFx.world);
+  scene.add(sky.mesh, space.world, ground.group, site.group, ship.group, fx.world, booster.group, boosterFx.world, launchFx.world);
+  space.world.visible = false;
   ship.group.add(plume.group);
 
   // the earlier exposures, for the multi-exposure composite (the live vehicle is the fifteenth)
@@ -124,29 +154,87 @@ async function boot() {
 
   const cams = createCameras(ctx, choreo);
 
-  // ── the two chapters ──────────────────────────────────────────────────────
-  // Each has its own timeline, vehicle, cameras and captions; the site, sky, sound and controls are shared.
-  // `choreo`, `cams`, `pose` and END below belong to the ship chapter, `ch` is whichever one is on screen.
+  // ── the five chapters, in the order of the flight ─────────────────────────
+  // Each has its own timeline, cameras and captions; the vehicles, site, sky, sound and controls are shared.
+  // `choreo`, `cams`, `pose` and END below belong to the ship's catch, `ch` is whichever chapter is on screen.
+  // clock: seconds after liftoff at a moment of the chapter (SpaceX's published times); card: what the screen says before it.
   const pose = choreo.newPose();
+  const stagingChoreo = createStagingChoreo(), entryChoreo = createEntryChoreo();
+  const G_STACK = 'M17 1 C18.6 3 19 5 19 7 L19 33 L15 33 L15 7 C15 5 15.4 3 17 1 Z';
+  const G_BOOSTER = 'M14.5 3 L19.5 3 L19.5 31 L14.5 31 Z M12 6 L14.5 6 L14.5 7.2 L12 7.2 Z M19.5 6 L22 6 L22 7.2 L19.5 7.2 Z';
+  const G_SHIP = 'M17 4 C19.4 7 20 9.5 20 12 L20 27 L14 27 L14 12 C14 9.5 14.6 7 17 4 Z';
+  const km = (v) => (v / 1000).toFixed(v < 1e5 ? 1 : 0) + ' km', kms = (v) => (v < 1000 ? Math.round(v) + ' m/s' : (v / 1000).toFixed(2) + ' km/s');
+  const deg = (v) => Math.round(v / DEG) + '°';
+  const LA = launchChoreo.assumed, LP = launchChoreo.published;
+  const chapter = (id, choreo, cameras, T, rest) => ({ id, choreo, T, cams: cameras ? createCameras(ctx, choreo, cameras) : cams, pose: cameras ? choreo.newPose() : pose, end: choreo.duration, clock: choreo.clock, ...rest });
   const CH = {
-    booster: {
-      id: 'booster', choreo: boosterChoreo, cams: createCameras(ctx, boosterChoreo, BOOSTER_CAMERAS), pose: boosterChoreo.newPose(),
-      end: boosterChoreo.duration, T: BT, group: booster.group, sub: '1장 · 부스터 포획, 움직임은 연출값',
-      glyph: 'M14 4 L20 4 L20 30 L14 30 Z M10.5 8 L14 8 L14 10.5 L10.5 10.5 Z M20 8 L23.5 8 L23.5 10.5 L20 10.5 Z',
+    launch: chapter('launch', launchChoreo, LAUNCH_CAMERAS, LT, {
+      sub: '1장 · 1번 타워에서 발사, 속도는 계산값', glyph: G_STACK,
+      captions: {
+        count: ['발사 준비', '부스터 위에 우주선을 얹은 124.4 m 통합 발사체입니다.'],
+        ignition: ['점화', '부스터 엔진 서른세 기가 가운데부터 켜집니다.'],
+        liftoff: ['이륙', '벌린 두 팔 사이로 타워를 벗어납니다.'],
+        climb: ['상승', '바다 쪽으로 조금씩 기울입니다.'],
+        away: ['구름 속으로', '58초쯤 공기 압력이 가장 큰 구간을 지납니다.'],
+      },
+      panel: {
+        steps: [[0, '발사 준비', '33기 점화 전'], [LT.IGNITE, '점화', '가운데 3기, 안쪽 10기, 바깥 20기'], [LT.LIFTOFF, '이륙', '33기 모두 연소'], [16, '기울이기', '바다 쪽으로'], [29, '구름 속으로', '고도 1.5 km 위']],
+        rows: [['고도 (노즐 끝)', (p) => (p.altitude < 1000 ? Math.round(p.altitude) + ' m' : km(p.altitude))], ['속도', (p) => kms(p.speed)], ['기울기 (수직 기준)', (p) => (90 - p.angle / DEG).toFixed(1) + '°'],
+          ['엔진', (p) => p.lit + '기'], ['질량', (p) => Math.round(launchChoreo.massAt(p.t) / 1000).toLocaleString() + ' t'], ['추력 대 무게', (p) => (p.lit < 33 ? '–' : (LP.thrust / 9.81 / launchChoreo.massAt(p.t)).toFixed(2))]],
+        note: '속도와 고도는 공개된 추력 8,240 tf와 추진제 3,650 + 1,600 t으로 계산했습니다. 빈 무게와 화물 ' + LA.dry / 1000 + ' t, 비추력 ' + LA.isp + '초, 항력 계수 ' + LA.cd + '는 가정값이고, 기울이는 각도는 정해 둔 것입니다.',
+      },
+    }),
+    staging: chapter('staging', stagingChoreo, STAGING_CAMERAS, C.FLIGHT.STAGING, {
+      space: true, sub: '2장 · 단 분리, 움직임은 연출값', glyph: G_BOOSTER, card: ['이륙 2분 12초 뒤', '하늘이 검어지는 높이에서 두 단이 갈라집니다.'],
+      captions: {
+        ascent: ['상승 끝 무렵', '엔진 서른세 기로 우주 가까이 올라왔습니다.'],
+        meco: ['부스터 감속', '가운데 세 기만 남기고 끕니다.'],
+        hot: ['핫스테이징', '붙어 있는 채로 우주선 엔진 여섯 기를 켜고 갈라섭니다.'],
+        flip: ['부스터 뒤집기', '우주선의 배기에 밀리며 몸을 돌립니다.'],
+        boostback: ['되돌아가기 연소', '엔진 열세 기로 발사장 쪽으로 방향을 바꿉니다.'],
+      },
+      panel: {
+        steps: [[0, '상승', '33기 연소'], [C.FLIGHT.STAGING.MECO, '부스터 엔진 정지', '가운데 3기만 남김'], [C.FLIGHT.STAGING.IGNITE, '핫스테이징', '우주선 6기 점화'], [C.FLIGHT.STAGING.SEP, '분리', '두 단이 벌어짐'], [C.FLIGHT.STAGING.BOOSTBACK, '되돌아가기 연소', '부스터 13기']],
+        rows: [['고도', (p) => km(p.altitude)], ['부스터 속도', (p) => kms(p.speed)], ['부스터 방향 (수평 기준)', (p) => deg(p.angle)], ['부스터 엔진', (p) => p.lit + '기'], ['우주선 엔진', (p) => (p.ship.vac > 0.01 ? '6기' : '정지')],
+          ['두 단 사이', (p) => { const d = Math.max(0, Math.hypot(p.ship.pos.x - p.pos.x, p.ship.pos.y - p.pos.y) - C.STACK_Y); return d < 1000 ? Math.round(d) + ' m' : km(d); }]],
+        note: '핫스테이징(T+2:20)과 되돌아가기 연소(T+2:25)의 시각은 SpaceX가 공개한 값입니다. 고도, 속도, 도는 방향과 빠르기는 연출값입니다.',
+      },
+    }),
+    booster: chapter('booster', boosterChoreo, BOOSTER_CAMERAS, BT, {
+      sub: '3장 · 2번 타워의 부스터 포획, 움직임은 연출값', glyph: G_BOOSTER, card: ['이륙 6분 뒤', '부스터가 발사장으로 돌아옵니다. 이번에는 2번 타워입니다.'],
       captions: {
         glide: ['부스터 귀환', '엔진을 끈 채, 그리드 핀 세 장으로 자세를 잡으며 떨어집니다.'],
         brake: ['착륙 연소', '엔진 열세 기를 켜서 빠르게 속도를 줄입니다.'],
         approach: ['타워 접근', '가운데 세 기만 남기고, 두 팔 사이로 옮겨 갑니다.'],
-        touch: ['부스터 포획', '그리드 핀 아래의 받침이 두 팔에 걸립니다.'],
-        held: ['첫 번째 포획 완료', '하루 뒤, 같은 타워로 우주선이 돌아옵니다.'],
+        touch: ['부스터 포획', '그리드 핀 아래의 받침이 2번 타워의 두 팔에 걸립니다.'],
+        held: ['첫 번째 포획 완료', '이륙 6분 29초 뒤. 우주선은 아직 올라가는 중입니다.'],
       },
-    },
-    ship: {
-      id: 'ship', choreo, cams, pose, end: END, T: C.T, group: ship.group, sub: '2장 · 다중 노출 사진 한 장을 3D로 다시 세운 재현 영상',
-      glyph: 'M17 4 C19.4 7 20 9.5 20 12 L20 27 L14 27 L14 12 C14 9.5 14.6 7 17 4 Z',
-      captions: null,
-    },
+    }),
+    entry: chapter('entry', entryChoreo, ENTRY_CAMERAS, C.FLIGHT.ENTRY, {
+      space: true, sub: '4장 · 22시간을 네 장면으로 줄임, 움직임은 연출값', glyph: G_SHIP, card: ['그동안 우주선은', '궤도에 올라 위성을 내려놓고 하루 가까이 돕니다.'],
+      captions: {
+        insert: ['궤도 진입 연소', '엔진 한 기를 다시 켜서 궤도에 오릅니다.'],
+        deploy: ['위성 배치', '스타링크 V3 스물네 기를 하나씩 내보냅니다.'],
+        deorbit: ['궤도 이탈 연소', '꼬리를 앞으로 돌리고 10초쯤 속도를 줄입니다.'],
+        entry: ['대기권 재진입', '배의 타일을 앞으로 하고 공기 속으로 들어갑니다.'],
+        plasma: ['플라스마', '달아오른 공기가 기체를 감쌉니다.'],
+      },
+      panel: {
+        steps: [[0, '궤도 진입 연소', '1기, 약 20초'], [C.FLIGHT.ENTRY.DEPLOY, '위성 배치', '24기, 약 40분'], [C.FLIGHT.ENTRY.DEORBIT, '궤도 이탈 연소', '1기, 약 10초'], [C.FLIGHT.ENTRY.ENTRY, '재진입', '받음각을 크게'], [26.5, '플라스마', '가장 뜨거운 구간']],
+        rows: [['고도', (p) => km(p.altitude)], ['속도', (p) => kms(p.speed)], ['기수 방향 (수평 기준)', (p) => deg(p.angle)], ['엔진', (p) => p.lit + '기'], ['내보낸 위성', (p) => Math.round(clamp(p.t >= C.FLIGHT.ENTRY.DEORBIT ? 24 : p.deploy < 0 ? 0 : Math.ceil(p.deploy * 3), 0, 24)) + '기'],
+          ['빨리 감기', (p) => '×' + Math.round((entryChoreo.clock(p.t + 0.001) - entryChoreo.clock(p.t)) * 1000)]],
+        note: '네 사건의 시각은 SpaceX가 공개한 값이고 화면은 그 안에서 빨리 감습니다. 고도, 속도, 자세, 빛은 연출값이며, 위성과 배출구는 단순한 모양입니다.',
+      },
+    }),
+    ship: chapter('ship', choreo, null, C.T, {
+      sub: '5장 · 다중 노출 사진 한 장을 3D로 다시 세운 재현 영상', glyph: G_SHIP, card: ['이륙 22시간 31분 뒤', '발사했던 1번 타워로 우주선이 돌아옵니다.'],
+      clock: (t) => 22 * 3600 + 31 * 60 + 51 + t - C.T.IGNITE, captions: null,                       // landing burn at T+22:31:51
+    }),
   };
+  // the booster hangs on tower B while the ship comes home; its landing burn began at T+6:04
+  CH.booster.clock = (t) => 364 + t - BT.IGNITE;
+  const HELD = boosterChoreo.sample(BT.END), ORDER = Object.keys(CH);
+  const nextOf = (c, by) => CH[ORDER[clamp(ORDER.indexOf(c.id) + by, 0, ORDER.length - 1)]];
   let ch = CH.ship;
 
   // ── playback state ────────────────────────────────────────────────────────
@@ -157,9 +245,9 @@ async function boot() {
   let dirty = true, black = 1;                  // black: 1 = fully faded out
   let started = false;                          // has playback ever begun (the opening card is up until then)
   const plumeParams = { throttle: pose.throttle, startup: pose.startup, gimbal: 0, time: 0 };
-  const midParams = [0, 1, 2, 3].map(() => ({ throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }));
+const jet = { throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }, NO_FINS = [0, 0, 0];
   const centreParams = { throttle: null, startup: null, gimbal: 0, time: 0 };
-  const CARD_CUT = 1.2, CARD_END = 4.2;         // the card between chapters: when the picture changes under it, and its length (s)
+  const CARD_CUT = 1.0, CARD_END = 3.4;         // the card between chapters: when the picture changes under it, and its length (s)
   let card = 0;                                 // seconds the card has been up; 0 = not showing
   const state = { t, prevT, dt: 0, playing, camera: cams.camera, pose, rig: lastRig };
 
@@ -196,27 +284,47 @@ async function boot() {
     ch.choreo.sample(t, p);
     ctx.uTime.value = t;
 
-    ch.group.position.copy(p.pos);
-    ch.group.quaternion.copy(p.quat);
-    ship.group.visible = onShip && card === 0;               // behind the card the pad stands empty
-    booster.group.visible = !onShip;
-    if (onShip) {
-      guard('ship', () => { ship.setFlaps(p.flaps.fwd, p.flaps.aft); ship.setGlow(p.throttle); });
-      plumeParams.gimbal = p.gimbal; plumeParams.time = t;
-      guard('plume', () => plume.set(plumeParams));
-    } else {
-      guard('booster', () => { booster.setFins(p.fins); booster.setGlow(p.throttle, p.mid); });
-      guard('booster plume', () => {
-        centreParams.throttle = p.throttle; centreParams.startup = p.startup; centreParams.gimbal = p.gimbal; centreParams.time = t;
-        boosterPlumes.forEach((pl, k) => {
-          if (!k) { pl.set(centreParams); return; }
-          const m = midParams[k - 1];
-          m.throttle.fill(p.mid[k - 1]); m.startup.fill(p.midStartup[k - 1]); m.gimbal = p.gimbal; m.time = t;
-          pl.set(m);
-        });
+    // where it is played: at the site under the overcast, or above the air in plain sunlight
+    const high = !!ch.space;
+    sky.mesh.visible = ground.group.visible = site.group.visible = !high; space.world.visible = high;
+    ctx.shared.uFogDensity.value = scene.fog.density = high ? 0 : ctx.fog.density;
+    sun.intensity = Math.PI * (high ? 1.5 : 0.46); scene.environmentIntensity = high ? 0.22 : 1;
+
+    const onBooster = ch === CH.booster, flying = !onShip && !onBooster, sp = flying ? p.ship : p;
+    const bp = onShip ? HELD : p;                             // the booster stays on tower B once it is there
+    ship.group.visible = flying || (onShip && card === 0);    // behind the card the pad stands empty
+    booster.group.visible = ch !== CH.entry;
+    ship.group.position.copy(sp.pos); ship.group.quaternion.copy(sp.quat);
+    booster.group.position.copy(bp.pos); booster.group.quaternion.copy(bp.quat);
+
+    guard('ship', () => {
+      if (onShip) ship.setFlaps(p.flaps.fwd, p.flaps.aft); else ship.setFlaps(p.flapFwd || 0, p.flapAft || 0);
+      ship.setGlow(sp.throttle);
+    });
+    plume.group.visible = onShip;
+    if (onShip) { plumeParams.gimbal = p.gimbal; plumeParams.time = t; guard('plume', () => plume.set(plumeParams)); }
+    guard('booster', () => { booster.setFins(bp.fins || NO_FINS); if (booster.group.visible) booster.setGlow(bp.throttle, bp.mid, bp.outer); });
+    guard('booster plume', () => {
+      const jets = (pl, level, startup) => { jet.throttle.fill(level); jet.startup.fill(startup); jet.gimbal = p.gimbal; jet.time = t; pl.set(jet); };
+      boosterPlumes.forEach((pl, k) => {
+        pl.group.visible = onBooster;
+        if (!onBooster) return;
+        if (k) { jets(pl, p.mid[k - 1], p.midStartup[k - 1]); return; }
+        centreParams.throttle = p.throttle; centreParams.startup = p.startup; centreParams.gimbal = p.gimbal; centreParams.time = t; pl.set(centreParams);
       });
-    }
-    guard('arms', () => site.setArms(p.arms));
+      const lift = ch === CH.launch;
+      launchPlumes.forEach(([pl, ring]) => { pl.group.visible = lift; if (lift) jets(pl, ring === 0 ? p.throttle[0] : ring === 1 ? p.mid[0] : p.outer, 0); });
+    });
+    guard('space', () => {
+      const st = ch === CH.staging, en = ch === CH.entry;
+      vacBooster.set(st ? Math.max(0.22 * p.throttle[0], 0.55 * p.mid[0], p.outer) : 0, t);
+      vacShip.set(st ? p.ship.vac : 0, t);
+      vacOne.set(en ? 1.4 * p.throttle[0] : 0, t);
+      plasma.set(en ? p.ship.plasma : 0, t);
+      payload.set(en ? p.deploy : -1);
+      if (high) { space.update(camera, p.altitude + camera.position.y, en ? t * 6 : t); fx.light.intensity = 0; }
+    });
+    guard('arms', () => site.setArms(onShip ? p.arms : 0, onBooster ? p.arms : onShip ? 1 : 0));
 
     // exposures: left on screen when asked, and stacked up over the closing shot of the edit
     const closing = camName === 'auto' && lastRig === 'photo';
@@ -229,14 +337,14 @@ async function boot() {
     guard('sky', () => sky.update(state));
     guard('ground', () => ground.update(state));
     guard('site', () => site.update(state));
-    guard('fx', () => { (onShip ? boosterFx : fx).hide(); (onShip ? fx : boosterFx).update(state); });
+    guard('fx', () => { for (const [own, f] of [[CH.ship, fx], [CH.booster, boosterFx], [CH.launch, launchFx]]) if (ch === own) f.update(state); else f.hide(); });
 
     if (rect.w !== W || rect.h !== H) {
       renderer.setRenderTarget(null);
       renderer.setViewport(0, 0, W, H); renderer.setScissorTest(false);
       renderer.setClearColor(0x000000, 1); renderer.clear(true, true, false);
     }
-    viewOpts.x = rect.x; viewOpts.y = rect.y; viewOpts.w = rect.w; viewOpts.h = rect.h; viewOpts.fade = black;
+    viewOpts.x = rect.x; viewOpts.y = rect.y; viewOpts.w = rect.w; viewOpts.h = rect.h; viewOpts.fade = high ? Math.max(black, p.dip) : black;
     guard('post', () => {
       post.params.time = t;
       post.setSize(rect.w, rect.h);
@@ -258,7 +366,7 @@ async function boot() {
   CH.ship.captions = CAPTIONS;
   const camLabel = {}; cams.list.forEach((c) => { camLabel[c.id] = c.label; });
   const el = {
-    sub: $('slateSub'), tEnd: $('tEnd'), attPath: $('attPath'), roEng: $('roEng'), lampBox: $('lamps'), card: $('card'), chapters: $('chapters'),
+    sub: $('slateSub'), tEnd: $('tEnd'), attPath: $('attPath'), roEng: $('roEng'), lampBox: $('lamps'), card: $('card'), cardTitle: $('cardTitle'), cardLine: $('cardLine'), roAltU: $('roAltU'), roSpdU: $('roSpdU'), chapters: $('chapters'),
     roT: $('roT'), roAlt: $('roAlt'), roSpd: $('roSpd'), tNow: $('tNow'), camNow: $('camNow'),
     scrub: $('scrub'), caption: $('caption'), capTitle: $('capTitle'), capLine: $('capLine'),
     play: $('play'), playIcon: $('playIcon'), poster: $('poster'), speed: $('speed'),
@@ -273,9 +381,10 @@ async function boot() {
     if (!force && now - hudClock < 80) return;
     hudClock = now;
     const pose = ch.pose, END = ch.end, CAPTIONS = ch.captions;
-    el.roT.textContent = t.toFixed(1);
-    el.roAlt.textContent = String(Math.round(pose.altitude));
-    el.roSpd.textContent = String(Math.round(pose.speed));
+    el.roT.textContent = missionClock(ch.clock(t));
+    const far = pose.altitude >= 1e4, fast = pose.speed >= 1000;
+    el.roAlt.textContent = far ? (pose.altitude / 1000).toFixed(1) : String(Math.round(pose.altitude)); el.roAltU.textContent = far ? 'km' : 'm';
+    el.roSpd.textContent = fast ? (pose.speed / 1000).toFixed(2) : String(Math.round(pose.speed)); el.roSpdU.textContent = fast ? 'km/s' : 'm/s';
     el.tNow.textContent = fmt(t);
     el.attG.setAttribute('transform', 'rotate(' + (90 - pose.angle / DEG).toFixed(1) + ' 17 17)');     // nose-up glyph, turned to the pose
     if (ch === CH.ship) for (let i = 0; i < 3; i++) el.lamps[i].classList.toggle('on', pose.throttle[i] > 0.005 || pose.startup[i] > 0);
@@ -851,11 +960,14 @@ async function boot() {
   }
   const boosterRoot = $('teleBooster');
   const boosterPanel = safe('booster panel', () => createBoosterPanel(boosterRoot, boosterChoreo, (at) => { openStage(); seek(at); hud(true); wake(); }), { paint() {}, redraw() {} });
-  function paintPanel() { if (ch === CH.ship) paintTele(); else boosterPanel.paint(ch.pose); }
+  const flightRoot = $('teleFlight'), flightPanel = createFlightPanel(flightRoot, (at) => { openStage(); seek(at); hud(true); wake(); });
+  function paintPanel() { if (ch === CH.ship) paintTele(); else if (ch === CH.booster) boosterPanel.paint(ch.pose); else flightPanel.paint(ch.pose); }
   function setTele(v) {
     teleOn = !!v;
     tl.panel.hidden = !teleOn || ch !== CH.ship;
     boosterRoot.hidden = !teleOn || ch !== CH.booster;
+    flightRoot.hidden = !teleOn || !ch.panel;
+    if (ch.panel) flightPanel.show(ch);
     tl.btn.setAttribute('aria-pressed', String(teleOn));
     if (teleOn) { teleDrawn = false; boosterPanel.redraw(); paintPanel(); }
   }
@@ -882,13 +994,14 @@ async function boot() {
     el.sub.textContent = ch.sub; el.attPath.setAttribute('d', ch.glyph);
     el.lampBox.hidden = !isShip; el.roEng.hidden = isShip; el.ghosts.hidden = !isShip;
     el.chapters.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.chapter === ch.id)));
-    paintMarks();
+    paintMarks(); nameCams();
     shownPhase = '';
     seek(at || 0);
     setTele(teleOn);
   }
-  // the card between the chapters: over the caught booster first, then over the empty pad
-  function setCard(v) {
+  // the card between chapters (`to` = the one it announces): over the end of one, then over the start of the next
+  function setCard(v, to) {
+    if (to) { el.cardTitle.textContent = to.card[0]; el.cardLine.textContent = to.card[1]; }
     if ((v > 0) !== (card > 0)) { el.card.classList.toggle('is-up', v > 0); el.card.setAttribute('aria-hidden', String(!(v > 0))); }
     card = v;
   }
@@ -898,7 +1011,7 @@ async function boot() {
   }
   function setPlaying(v) {
     v = !!v;
-    if (v && ch === CH.ship && t >= END - 0.005) { setChapter('booster', 0); black = Math.max(black, 0.85); }      // the whole story again
+    if (v && ch === CH.ship && t >= END - 0.005) { setChapter('launch', 0); black = Math.max(black, 0.85); }      // the whole story again
     if (v && !started) {
       started = true;
       el.poster.style.opacity = '0';
@@ -916,6 +1029,16 @@ async function boot() {
     camName = name;
     el.cams.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cam === name)));
     dirty = true; hud(true);
+  }
+  // far above the site the same rigs stand elsewhere, and there is no photographer
+  const HIGH_NAMES = { track: ['옆에서', '기체 옆을 나란히'], drone: ['멀리서', '두 단이나 기체 전체'], orbit: ['가까이', '기체 주위를 선회'], tower: ['위에서', '비스듬히 내려다봄'], pad: ['뒤에서', '엔진 쪽에서'] };
+  function nameCams() {
+    cams.list.forEach((c, i) => {
+      const [label, hint] = (ch.space && HIGH_NAMES[c.id]) || [c.label, c.hint], b = $('cam-' + c.id);
+      camLabel[c.id] = label; b.textContent = label; b.title = hint + ' (' + (i + 1) + ')';
+      b.hidden = !!ch.space && c.id === 'photo';
+    });
+    if (ch.space && camName === 'photo') setCam('auto');
   }
   function enterFree() {
     if (camName === 'free') return;
@@ -988,7 +1111,7 @@ async function boot() {
   });
 
   el.play.addEventListener('click', togglePlay);
-  $('playBig').addEventListener('click', () => { setChapter('booster', 0); setPlaying(true); canvas.focus({ preventScroll: true }); });
+  $('playBig').addEventListener('click', () => { setChapter('launch', 0); setPlaying(true); canvas.focus({ preventScroll: true }); });
   el.speed.addEventListener('click', cycleSpeed);
   el.ghosts.addEventListener('click', cycleGhosts);
   el.frame.addEventListener('click', () => setFrame(!frame23));
@@ -1065,8 +1188,8 @@ async function boot() {
     else if (k === 'ArrowLeft') { seek(t - (e.shiftKey ? 0.1 : 1)); }
     else if (k === 'Home') seek(0);
     else if (k === 'End') { setPlaying(false); seek(ch.end); }
-    else if (k === '[' || k === ']') setChapter(k === '[' ? 'booster' : 'ship', 0);
-    else if (k >= '1' && k <= '9') { const c = cams.list[Number(k) - 1]; if (c) setCam(c.id); }
+    else if (k === '[' || k === ']') setChapter(nextOf(ch, k === '[' ? -1 : 1).id, 0);
+    else if (k >= '1' && k <= '9') { const c = cams.list[Number(k) - 1]; if (c && !(ch.space && c.id === 'photo')) setCam(c.id); }
     else if (k === 'g' || k === 'G') { if (ch === CH.ship) cycleGhosts(); }
     else if (k === 't' || k === 'T') setTele(!teleOn);
     else if (k === 'm' || k === 'M') setSound(el.sound.getAttribute('aria-pressed') !== 'true');
@@ -1097,12 +1220,12 @@ async function boot() {
       if (card > 0) {
         const before = card;
         setCard(card + wall);
-        if (before < CARD_CUT && card >= CARD_CUT) { const up = card; setChapter('ship', 0); setCard(up); }      // cut to the empty pad
+        if (before < CARD_CUT && card >= CARD_CUT) { const up = card; setChapter(nextOf(ch, 1).id, 0); setCard(up); }
         else if (card >= CARD_END) { setCard(0); black = 1; }
       } else t += wall * speed;
       if (t >= ch.end && card === 0) {
         t = ch.end;
-        if (ch === CH.booster) setCard(0.001); else { playing = false; paintPlay(); wake(); }
+        if (ch !== CH.ship) setCard(0.001, nextOf(ch, 1)); else { playing = false; paintPlay(); wake(); }
       }
       dirty = true;
     }
@@ -1135,7 +1258,7 @@ async function boot() {
   window.__cine = {
     seek(v) { seek(v); hud(true); }, play() { setPlaying(true); }, pause() { setPlaying(false); },
     setCam, setGhosts, setFrame, setTele, setSpeed(v) { speed = v; },
-    setChapter(id, at) { setChapter(id, at); hud(true); },    // 'booster' or 'ship' (the ship is up when the page opens)
+    setChapter(id, at) { setChapter(id, at); hud(true); },    // 'launch', 'staging', 'booster', 'entry' or 'ship' (up when the page opens)
     renderNow() { black = 0; render(); hud(true); },        // draw immediately, without waiting for the next animation frame
     layout,
     // development aid: draw time `at` through camera `cam` and return the picture as a JPEG data URL
@@ -1165,7 +1288,11 @@ async function boot() {
     if (saved.ghosts) setGhosts(saved.ghosts);
     if (saved.frame) frame23 = true, el.frame.setAttribute('aria-pressed', 'true');
     if (saved.started && typeof saved.t === 'number') { openStage(); setChapter(saved.chapter || 'ship', saved.t); }
-    else { setChapter('booster', 7); layout(); render(); setChapter('ship', END); }      // drawn once behind the veil, so that chapter 1 starts without a hitch
+    else {                                           // each drawn once behind the veil, so that it starts without a hitch
+      layout();
+      for (const [id, at] of [['launch', 8], ['staging', 10], ['booster', 8], ['entry', 28]]) { setChapter(id, at); render(); }
+      setChapter('ship', END);
+    }
     setTele(typeof saved.tele === 'boolean' ? saved.tele : stage.clientWidth >= 900);     // on by default where there is room
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(layout).observe(stage); else window.addEventListener('resize', layout);
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(layout).observe($('band'));
