@@ -15,7 +15,7 @@ const flightPose = () => ({
   t: 0, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), angle: Math.PI / 2,
   vel: new THREE.Vector3(), speed: 0, altitude: 0, angRate: 0, roll: 0,
   throttle: [0, 0, 0], startup: [0, 0, 0],                       // the centre engines of the vehicle in charge
-  mid: [0, 0, 0, 0], midStartup: [0, 0, 0, 0], outer: 0,         // the booster's other rings
+  mid: new Array(10).fill(0), midStartup: new Array(10).fill(0), outer: 0,         // the booster's other rings
   lit: 0, gimbal: 0, fins: [0, 0, 0], arms: 0, caught: 0, vent: 0, dip: 0, phase: '',
   ship: { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), angle: Math.PI / 2, throttle: [0, 0, 0], vac: 0, plasma: 0 },
 });
@@ -88,7 +88,7 @@ function createStagingChoreo() {
   const B = C.BOOSTER, S = C.FLIGHT.STAGING, SY = C.STACK_Y;
   const HEAD = 24 * DEG, V0 = 1500, H0 = 65e3, G = 9.6;                        // heading above the horizon, speed and height at t = 0
   const main = (t) => 1 - smoothstep(S.MECO, S.MECO + 0.5, t);                  // all but the centre three stop
-  const shipLevel = (t) => smoothstep(S.IGNITE, S.IGNITE + 0.6, t);
+  const shipLevel = (t) => smoothstep(S.IGNITE, S.IGNITE + 0.6, t), vacLevel = (t) => smoothstep(S.IGNITE + 0.7, S.IGNITE + 1.4, t);   // three inner engines, then the three vacuum ones
   const back = (t) => smoothstep(S.BOOSTBACK, S.BOOSTBACK + 0.8, t);
   const turn = (t) => HEAD + (176 * DEG - HEAD) * smooth01(invLerp(S.SEP + 0.7, 19.0, t));
 
@@ -129,7 +129,7 @@ function createStagingChoreo() {
     const s = p.ship;
     s.angle = HEAD; s.quat.setFromAxisAngle(AXIS_Z, HEAD - Math.PI / 2);
     s.pos.set(at(st, t, 0), at(st, t, 1), 0);
-    s.vac = shipLevel(t); s.throttle.fill(0.9 * s.vac); s.plasma = 0;
+    s.vac = vacLevel(t); s.throttle.fill(0.9 * shipLevel(t)); s.plasma = 0;
     p.phase = flightPhase(phases, t);
     return p;
   }
@@ -185,4 +185,11 @@ function createEntryChoreo() {
 function missionClock(sec) {
   const s = Math.floor(Math.abs(sec) + (sec < 0 ? 0.999 : 0)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, two = (v) => String(v).padStart(2, '0');
   return (sec < 0 && s > 0 ? 'T−' : 'T+') + (h ? h + ':' + two(m) : m) + ':' + two(s % 60);
+}
+
+// seconds after liftoff at a moment of a chapter: SpaceX puts the booster's landing burn at T+6:04 and the ship's at T+22:31:51
+function chapterClock(id, choreo) {
+  if (id === 'booster') return (t) => 364 + t - C.BOOSTER.T.IGNITE;
+  if (id === 'ship') return (t) => 22 * 3600 + 31 * 60 + 51 + t - C.T.IGNITE;
+  return choreo.clock;
 }

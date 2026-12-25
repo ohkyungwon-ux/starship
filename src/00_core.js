@@ -17,7 +17,7 @@ const DEG = Math.PI / 180;
 // z = 0 and arrives from -X. The reference photograph was taken from +Z,
 // looking toward -Z (so +X is to the right in the photo).
 const C = {
-  EXPOSURE: 0.36,                    // post exposure; scene radiance 1.0 = a typical patch of overcast sky
+  EXPOSURE: 0.36,                    // post exposure; scene radiance 1.0 = about 40 % grey in full sun
 
   SHIP: {
     length: 52.1,                    // published length; local y from -26.05 (engine end) to +26.05 (nose tip)
@@ -46,7 +46,10 @@ const C = {
     { x: 205, z: -285, rx: 170, rz: 130 },
   ],
   WIND: { x: -5.0, z: -2.5 },           // m/s drift for smoke, steam and low cloud
-  CLOUD_BASE: 2100,                     // m
+  // Unit vectors to the sun, worked out for Starbase (25.997 N, 97.155 W) with the NOAA formulas: launch and booster catch on
+  // 21 December 2026 at 15:13 and 15:20 local time (26 degrees up in the south-west), ship catch on the 22nd at 13:46 (37 up).
+  // Chapters 2 and 4 are not lit from a computed position.
+  SUN: { launch: [-0.611, 0.441, 0.657], booster: [-0.629, 0.426, 0.650], ship: [-0.309, 0.602, 0.736], space: [-0.38, 0.80, 0.46] },
 
   // Timeline (seconds). All of it is animation timing, authored by hand.
   T: {
@@ -58,6 +61,7 @@ const C = {
     FLIP: 11.25,          // rotation from horizontal to tail-down begins
     CATCH: 27.25,         // lift pins touch the arms
     SINGLE_OFF: 10.8,     // seconds after IGNITE at which the lone centre engine shuts down
+    PAIR_OFF: 15.0,       // and the first of the other two: one engine alone brings the ship onto the arms
     CUTOFF: 28.25,        // last engine off
     END: 40.0,
   },
@@ -81,7 +85,9 @@ const C = {
       ENGINE_STAGGER: 0.14, // delay between the groups of engines
       STARTUP_DUR: 1.0,
       FLIP: 5.8,            // (sound only) the rush of air has given way to the engines
-      DOWN: 12.6,           // 13 engines -> the 3 in the centre
+      ENGINE_OUT: 9.6,      // one of the centre three drops out (broadcast engine display, T+6:09)
+      DOWN: 12.6,           // 12 engines -> 5: the other two in the centre and three of the ring of ten
+      PAIR_OFF: 29.6,       // two of those three stop: 3 left at contact
       CATCH: 30.0,          // catch pins touch the arms
       CUTOFF: 30.9,
       END: 37.0,
@@ -149,18 +155,37 @@ float fogFactor(float dist){ float f = uFogDensity * dist; return 1.0 - exp(-f *
 vec3 applyFog(vec3 col, float dist){ return mix(col, uFogColor, fogFactor(dist)); }
 `;
 
+// GLSL: is this world point in the sun? Reads three's own shadow map of the sun (packed depth), softened over a few texels.
+// Outside the area the map covers everything is lit. For custom ShaderMaterials; needs the uShadow* uniforms of ctx.shared.
+const GLSL_SHADOW = /* glsl */`
+uniform sampler2D uShadowMap;
+uniform mat4 uShadowMat;
+uniform vec2 uShadowTexel;  // 1 / size, and 0 or 1: map ready
+float shadowTap(vec2 uv, float z) {
+  vec4 c = texture2D(uShadowMap, uv);
+  return step(z, dot(c, vec4(255.0 / 256.0, 255.0 / 65536.0, 255.0 / 16777216.0, 1.0 / 16777216.0)));
+}
+float sunLit(vec3 w) {
+  vec3 s = (uShadowMat * vec4(w, 1.0)).xyz;
+  if (uShadowTexel.y < 0.5 || s.x < 0.002 || s.x > 0.998 || s.y < 0.002 || s.y > 0.998 || s.z > 1.0) return 1.0;
+  float z = s.z - 0.0002, t = 0.0;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) t += shadowTap(s.xy + vec2(float(i), float(j)) * uShadowTexel.x, z);
+  return t / 9.0;
+}
+`;
+
 function createContext(THREE, renderer, scene) {
-  // Scene-referred linear colours. Radiance 1.0 = typical overcast sky.
-  const fogColor = new THREE.Color().setRGB(1.22, 1.28, 1.35);
-  const fogDensity = 1.45e-4;
-  const sunDir = new THREE.Vector3(-0.38, 0.80, 0.46).normalize();   // unit vector pointing TO the (veiled) sun
+  // Scene-referred linear colours of a clear winter afternoon: strong sun, weak blue skylight, pale haze far out.
+  const fogColor = new THREE.Color().setRGB(1.15, 1.58, 2.08);
+  const fogDensity = 1.1e-4;
+  const sunDir = new THREE.Vector3(...C.SUN.launch).normalize();     // unit vector pointing TO the sun; the host moves it per chapter
   const light = {
     sunDir,
     // For custom shaders:  radiance = albedo * (ambient + sunColor * max(dot(N, sunDir), 0.0))
     // where ambient = mix(groundColor, skyColor, 0.5 * N.y + 0.5).
-    sunColor: new THREE.Color().setRGB(0.46, 0.44, 0.41),
-    skyColor: new THREE.Color().setRGB(0.94, 1.0, 1.07),
-    groundColor: new THREE.Color().setRGB(0.10, 0.11, 0.085),
+    sunColor: new THREE.Color().setRGB(2.55, 2.36, 2.06),
+    skyColor: new THREE.Color().setRGB(0.40, 0.46, 0.56),
+    groundColor: new THREE.Color().setRGB(0.30, 0.29, 0.22),
   };
   const uTime = { value: 0 };
   const shared = {
@@ -171,6 +196,7 @@ function createContext(THREE, renderer, scene) {
     uSunColor: { value: light.sunColor },
     uSkyColor: { value: light.skyColor },
     uGroundColor: { value: light.groundColor },
+    uShadowMap: { value: null }, uShadowMat: { value: new THREE.Matrix4() }, uShadowTexel: { value: new THREE.Vector2(1 / 4096, 0) },
   };
 
   const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
@@ -181,7 +207,7 @@ function createContext(THREE, renderer, scene) {
     THREE, renderer, scene, C,
     uTime, shared, light,
     fog: { color: fogColor, density: fogDensity },
-    glsl: { noise: GLSL_NOISE, fog: GLSL_FOG },
+    glsl: { noise: GLSL_NOISE, fog: GLSL_FOG, shadow: GLSL_SHADOW },
     rng: makeRng,
     quality: { tier: mobile ? 'low' : 'high', mobile },
     cache: {},

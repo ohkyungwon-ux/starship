@@ -16,7 +16,10 @@ class Quaternion {
   multiply() { return this; }
 }
 module.exports = function load() {
-  const src = ['00_core.js', '05_choreo.js', '06_booster_choreo.js', '07_flight_choreo.js'].map((f) => fs.readFileSync(path.join(root, 'src', f), 'utf8')).join('\n');
-  return new Function('THREE', src + '\nreturn { C, ship: createChoreo({}), booster: createBoosterChoreo({}), launch: createLaunchChoreo(), staging: createStagingChoreo(), entry: createEntryChoreo(), missionClock };')({ Vector3, Quaternion });
+  const src = ['00_core.js', '05_choreo.js', '06_booster_choreo.js', '07_flight_choreo.js', '08_telemetry.js', '09_cfd_data.js'].map((f) => fs.readFileSync(path.join(root, 'src', f), 'utf8')).join('\n');
+  return new Function('THREE', src + `
+const c = { launch: createLaunchChoreo(), staging: createStagingChoreo(), booster: createBoosterChoreo({}), entry: createEntryChoreo(), ship: createChoreo({}) };
+const telemetry = Object.fromEntries(Object.entries(c).map(([id, choreo]) => [id, createTelemetry(id, choreo, chapterClock(id, choreo), CFD_FILM)]));
+return { C, ...c, telemetry, MASS, standardAir, CFD_FILM, missionClock };`)({ Vector3, Quaternion });
 };
 module.exports.root = root;

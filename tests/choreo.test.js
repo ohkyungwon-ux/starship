@@ -7,7 +7,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const load = require('./load.js');
 
-const { C, booster, launch, staging, entry, missionClock } = load();
+const { C, ship, booster, launch, staging, entry, missionClock } = load();
 const B = C.BOOSTER, T = B.T, DEG = Math.PI / 180;
 const at = (t) => booster.sample(t, booster.newPose());
 const every = (dt, fn) => { for (let t = 0; t <= T.END + 1e-9; t += dt) fn(at(t), t); };
@@ -48,10 +48,13 @@ test('pose is finite and continuous over the whole chapter', () => {
   });
 });
 
-test('engines go 0, 13, 3, 0', () => {
+test('engines go 0, 13, 12, 5, 3, 0, as on the broadcast', () => {
   assert.equal(at(T.IGNITE - 0.1).lit, 0);
-  assert.equal(at((T.IGNITE + T.DOWN) / 2).lit, 13);
-  assert.equal(at((T.DOWN + T.CATCH) / 2).lit, 3);
+  assert.equal(at(T.ENGINE_OUT - 0.5).lit, 13);
+  assert.equal(at((T.ENGINE_OUT + T.DOWN) / 2).lit, 12);
+  const five = at((T.DOWN + T.CATCH) / 2);
+  assert.deepEqual([five.lit, five.throttle.filter((v) => v > 0).length, five.mid.filter((v) => v > 0).length], [5, 2, 3]);
+  assert.equal(at(T.CATCH).lit, 3);
   assert.equal(at(T.CUTOFF + 0.1).lit, 0);
 });
 
@@ -63,7 +66,7 @@ test('hull clears the arms, which are shut under the fins before contact', () =>
     const inner = C.ARM.closedInnerZ + 0.8 + (p.pos.x - C.TOWER_B.x - 7) * Math.tan(deg) - 0.8 / Math.cos(deg);
     assert.ok(inner >= B.radius + 0.4, 'gap ' + inner + ' at ' + t);
   });
-  assert.ok(at(T.CATCH - 1).arms > 0.99);
+  assert.ok(at(T.CATCH - 4).arms === 0 && at(T.CATCH - 0.15).arms === 1);
 });
 
 test('times outside the chapter are clamped, and phases are in order', () => {
@@ -126,4 +129,59 @@ test('flight poses are finite everywhere', () => {
   for (const ch of [launch, staging, entry]) run(ch, 1 / 20, (p, t) => {
     for (const v of [p.pos.x, p.pos.y, p.angle, p.speed, p.altitude, p.ship.pos.x, p.ship.pos.y, p.ship.plasma, p.dip, ch.clock(t)]) assert.ok(Number.isFinite(v));
   });
+});
+
+test('ship: three engines, then two, then one before contact', () => {
+  const S = C.T, lit = (t) => ship.sample(t, ship.newPose()).throttle.filter((v) => v > 0.005).length;
+  assert.deepEqual([S.IGNITE - 0.1, S.IGNITE + 5, S.IGNITE + S.SINGLE_OFF + 1, S.IGNITE + S.PAIR_OFF + 0.5, S.CATCH, S.CUTOFF + 0.1].map(lit), [0, 3, 2, 1, 1, 0]);
+});
+
+test('nothing swings after the catches: under 10 cm at the tail', () => {
+  for (const [ch, len, t0] of [[ship, 52, C.T.CATCH], [booster, B.length, T.CATCH]]) {
+    let a = 0;
+    for (let t = t0; t <= ch.duration; t += 1 / 30) a = Math.max(a, Math.abs(ch.sample(t, ch.newPose()).angle - Math.PI / 2));
+    assert.ok(a * len < 0.1, 'swing ' + a * len);
+  }
+});
+
+test('the data tool covers every chapter, and its figures hang together', () => {
+  const { telemetry, standardAir } = load();
+  assert.deepEqual(Object.keys(telemetry), ['launch', 'staging', 'booster', 'entry', 'ship']);
+  for (const [id, tel] of Object.entries(telemetry)) {
+    const rows = tel.rows(10);
+    for (const r of rows) for (const c of tel.columns) {
+      assert.ok(c.key in r, id + '.' + c.key);
+      assert.ok(r[c.key] === null || typeof r[c.key] === 'string' || Number.isFinite(r[c.key]), id + '.' + c.key + ' at ' + r.t);
+    }
+    if (id !== 'staging' && id !== 'entry') for (const r of rows) {
+      const n = tel.columns.filter((c) => /^[bs]\d+$/.test(c.key) && r[c.key] > 0.005).length;
+      assert.equal(n, r.lit, id + ' engines at ' + r.t);
+    }
+  }
+  assert.ok(Math.abs(standardAir(0).rho - 1.225) < 1e-3 && Math.abs(standardAir(11000).rho - 0.3639) < 2e-3 && standardAir(9e4) === null);
+  const hold = telemetry.launch.row(5), up = telemetry.launch.row(7);
+  assert.ok(Math.abs(hold.felt - 1) < 1e-6 && up.felt > 1.3 && up.felt < 1.6);
+  const speed = telemetry.booster.row(8), dv = (telemetry.booster.row(8.1).vy - telemetry.booster.row(7.9).vy) / 0.2;
+  assert.ok(Math.abs(speed.ay - dv) < 0.5);
+});
+
+// the Euler and lattice Boltzmann results the film draws
+test('gas data: jets and smoke are complete, conserved and in step with the chapters', async () => {
+  const zlib = require('zlib'), F = new Function(fs.readFileSync(path.join(load.root, 'src/11_gas_data.js'), 'utf8') + ';return GAS_FILM;')();
+  assert.deepEqual(Object.keys(F.jets.fields).sort(), ['all', 'half', 'high', 'low', 'space_one', 'space_three', 'thirteen']);
+  const rows = F.csv.jets.trim().split('\n').map((l) => l.split(',')), head = rows.shift(), col = (k) => head.indexOf(k);
+  for (const name of ['low', 'half', 'high', 'thirteen', 'all']) {                 // nothing of the thrust is lost on the way down
+    const own = rows.filter((r) => r[0] === name).map((r) => +r[col('momentum_N')]), third = own.slice(own.length / 3 | 0, 2 * own.length / 3 | 0);
+    const mean = third.reduce((a, b) => a + b, 0) / third.length;
+    assert.ok(Math.abs(mean / own[0] - 1) < 0.12, `${name}: ${own[0]} N at the nozzle, ${mean.toFixed(0)} N further down`);
+    assert.ok(rows.filter((r) => r[0] === name).every((r) => +r[col('axis_temperature_K')] < 3700), name + ' is hotter than its chamber');
+  }
+  for (const [id, end] of [['launch', 36], ['booster', 37], ['ship', 40]]) {
+    const s = F.smoke[id]; assert.ok(s, id + ' has no smoke');
+    assert.ok((s.samples - 1) * s.every >= end - 1e-9, id + ' smoke stops before the chapter does');
+    assert.equal(zlib.gunzipSync(Buffer.from(s.gz, 'base64')).length, 8 * s.n * s.samples);
+    assert.ok(s.birth.length === s.n && s.kind.length === s.n && s.kg.every((m) => m > 0));
+    const t = F.csv['smoke_' + id].trim().split('\n').slice(1).map((l) => l.split(',').map(Number));
+    assert.ok(t.every((r) => r.every(Number.isFinite) && r[1] < 190), id + ': the lattice flow ran into its speed limit');
+  }
 });

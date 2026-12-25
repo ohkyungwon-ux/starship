@@ -19,10 +19,7 @@ function createCameras(ctx, choreo, opts) {
   const q1 = new THREE.Quaternion();
   const m4 = new THREE.Matrix4();
 
-  // smooth pseudo-random wander in [-1, 1], deterministic in t
-  const wander = (t, seed) =>
-    0.5 * Math.sin(t * 0.83 + seed * 1.7) + 0.3 * Math.sin(t * 1.91 + seed * 4.1) + 0.2 * Math.sin(t * 4.3 + seed * 9.2);
-  const jitter = (t, seed) => 0.6 * Math.sin(t * 17.0 + seed * 3.1) + 0.4 * Math.sin(t * 29.0 + seed * 7.7);
+  // Every camera is steady: locked off, or panning and moving smoothly. None of the published footage shakes, so nothing here does.
 
   // keyed scalar (piecewise smooth) helper: pairs [t, value]
   function keyed(pairs, t) {
@@ -38,15 +35,13 @@ function createCameras(ctx, choreo, opts) {
 
   // Each rig fills pos / tgt / up and returns the vertical field of view (degrees,
   // meant for a 16:9 frame) — except "photo", which sets the camera directly.
-  const rigs = opts ? opts.rigs({ choreo, pose, lagPose, pos, tgt, up, v1, v2, wander, jitter, keyed }) : {
+  const rigs = opts ? opts.rigs({ choreo, pose, lagPose, pos, tgt, up, v1, v2, keyed }) : {
     // Long lens on a tripod, following the vehicle the way a tracking operator would.
     track(t) {
       pos.set(-250, 3.2, 1420);
       choreo.sample(Math.max(0, t - 0.14), lagPose);
       tgt.copy(lagPose.pos);
-      const loose = keyed([[0, 7], [11, 6], [20, 4], [28, 2]], t);        // operator drift, metres at the subject
-      tgt.x += loose * wander(t, 1.0) + 0.5 * jitter(t, 2.0);
-      tgt.y += loose * wander(t, 5.0) + 0.5 * jitter(t, 6.0) - keyed([[0, 0], [12, 0], [20, 22], [27, 30], [40, 34]], t);
+      tgt.y -= keyed([[0, 0], [12, 0], [20, 22], [27, 30], [40, 34]], t);
       up.set(0, 1, 0);
       return keyed([[0, 6.4], [9.5, 6.4], [12.5, 8.6], [18, 10], [24, 12], [28, 13.5], [40, 13.5]], t);
     },
@@ -83,9 +78,6 @@ function createCameras(ctx, choreo, opts) {
       v2.set(-1.2, -30, 0.0).applyQuaternion(pose.quat);
       tgt.copy(pose.pos).add(v2);
       up.set(-1, 0.12, 0).applyQuaternion(pose.quat).normalize();
-      const thr = (pose.throttle[0] + pose.throttle[1] + pose.throttle[2]) / 3;
-      const shake = 0.05 + 0.22 * thr;
-      pos.x += shake * 0.25 * jitter(t, 11); pos.y += shake * 0.25 * jitter(t, 12); pos.z += shake * 0.25 * jitter(t, 13);
       return 72;
     },
 
@@ -95,12 +87,17 @@ function createCameras(ctx, choreo, opts) {
       choreo.sample(Math.max(0, t - 0.08), lagPose);
       tgt.copy(lagPose.pos);
       tgt.y += keyed([[0, 0], [22, 0], [27, 6]], t);
-      const thr = (pose.throttle[0] + pose.throttle[1] + pose.throttle[2]) / 3;
-      const d = Math.max(40, pos.distanceTo(pose.pos));
-      const shake = Math.min(0.5, thr * 26 / d);
-      pos.x += shake * jitter(t, 21); pos.y += shake * jitter(t, 22); pos.z += shake * jitter(t, 23);
       up.set(0, 1, 0);
       return keyed([[0, 34], [16, 34], [22, 44], [26, 58], [40, 58]], t);
+    },
+
+    // Low on the tower, between the arms, looking up along the hull as it comes down.
+    arms(t) {
+      pos.set(9.5, 84, 13.5);
+      choreo.sample(Math.max(0, t - 0.08), lagPose);
+      tgt.copy(lagPose.pos); tgt.y -= 12 * smoothstep(320, 130, lagPose.pos.y);
+      up.set(0, 1, 0);
+      return keyed([[0, 36], [16, 40], [23, 62], [40, 74]], t);
     },
 
     // Ground level by the pad, looking up.
@@ -109,10 +106,6 @@ function createCameras(ctx, choreo, opts) {
       choreo.sample(Math.max(0, t - 0.1), lagPose);
       tgt.copy(lagPose.pos);
       tgt.y = lerp(tgt.y, tgt.y - 14, smoothstep(300, 120, lagPose.pos.y));
-      const thr = (pose.throttle[0] + pose.throttle[1] + pose.throttle[2]) / 3;
-      const d = Math.max(60, pos.distanceTo(pose.pos));
-      const shake = Math.min(0.35, thr * 30 / d);
-      pos.x += shake * jitter(t, 31); pos.y += Math.abs(shake * jitter(t, 32)); pos.z += shake * jitter(t, 33);
       up.set(0, 1, 0);
       return keyed([[0, 22], [14, 24], [22, 36], [27, 46], [40, 46]], t);
     },
@@ -120,7 +113,7 @@ function createCameras(ctx, choreo, opts) {
 
   // Near planes: far-looking rigs keep theirs distant so thin, far-off detail
   // (slabs lying on the ground, lattice members) holds its depth precision.
-  const NEAR = opts ? opts.near : { photo: 15, track: 40, drone: 20, orbit: 5, onboard: 0.4, tower: 1, pad: 0.5 };
+  const NEAR = opts ? opts.near : { photo: 15, track: 40, drone: 20, orbit: 5, onboard: 0.4, tower: 1, arms: 0.5, pad: 0.5 };
 
   const SPACE = !!(opts && opts.space);                   // far above the site: no ground, no photographer
 
@@ -134,10 +127,10 @@ function createCameras(ctx, choreo, opts) {
     [10.5, 'track'],
     [15.6, 'drone'],
     [19.4, 'orbit'],
-    [23.6, 'tower'],
-    [26.3, 'orbit'],
-    [30.4, 'onboard'],
-    [33.6, 'orbit'],
+    [22.4, 'arms'],
+    [25.0, 'tower'],
+    [28.6, 'onboard'],
+    [32.4, 'orbit'],
     [37.0, 'photo'],
   ];
   function shotAt(t) {
@@ -154,7 +147,7 @@ function createCameras(ctx, choreo, opts) {
     return 2 * Math.atan(Math.tan(fovDeg * DEG / 2) * k) / DEG;
   }
 
-  // name: 'auto' | 'photo' | 'track' | 'drone' | 'orbit' | 'onboard' | 'tower' | 'pad' | 'free'
+  // name: 'auto' | 'photo' | 'track' | 'drone' | 'orbit' | 'onboard' | 'tower' | 'pad' | 'arms' | 'free'
   // Returns the name of the rig actually used.
   function update(name, t, aspect) {
     choreo.sample(t, pose);
@@ -163,10 +156,9 @@ function createCameras(ctx, choreo, opts) {
 
     if (rig === 'photo' && !SPACE) {
       // The photographer's tripod: the frame the reference picture was taken with.
-      const sway = 0.012 * DEG;
       camera.position.set(P.x, P.y, P.z);
       camera.rotation.order = 'YXZ';
-      camera.rotation.set(P.pitchDeg * DEG + sway * wander(t, 41), sway * wander(t, 43), 0);
+      camera.rotation.set(P.pitchDeg * DEG, 0, 0);
       const hHalf = Math.atan(Math.tan(P.vfovDeg * DEG / 2) * P.aspect);        // half-width of the photo's view
       camera.fov = aspect >= P.aspect ? P.vfovDeg : 2 * Math.atan(Math.tan(hHalf) / aspect) / DEG;
       camera.near = NEAR.photo; camera.far = 90000;
@@ -221,6 +213,7 @@ function createCameras(ctx, choreo, opts) {
       { id: 'onboard', label: '기체 카메라', hint: '기수에서 내려다봄' },
       { id: 'tower', label: '타워 위', hint: '타워 꼭대기' },
       { id: 'pad', label: '지상 근접', hint: '패드 옆에서 올려다봄' },
+      { id: 'arms', label: '팔 사이', hint: '타워의 두 팔 곁에서' },
       { id: 'free', label: '자유 시점', hint: '끌어서 돌리기' },
     ],
   };

@@ -2,7 +2,6 @@
 // 47_space.js — what chapters 2 and 4 are played against, far above the site.
 //
 //   createSpace(ctx) -> { world, update(camera, altitude m, seconds) }     black sky, curved earth, thin air at the limb
-//   createVacuumPlume(ctx, radius, length, color) -> { group, set(level, t) }   flame that spreads for want of air
 //   createPlasma(ctx) -> { group, set(level, t) }                              the glow round the ship; child of the ship
 //   createPayload(ctx) -> { group, set(seconds since the first left, or -1) }  24 satellites; child of the ship
 //
@@ -65,29 +64,6 @@ void main() {
     world: mesh,
     update(camera, altitude, t) { mesh.position.copy(camera.position); uniforms.uAlt.value = Math.max(1, altitude / 1000); uniforms.uScroll.value = 7.6 * t; },
   };
-}
-
-function createVacuumPlume(ctx, radius, length, color) {
-  const group = new THREE.Group(), mats = [];
-  for (const [r1, len, gain] of [[1.5, 0.45, 1.0], [5.5, 1, 0.33]]) {              // a bright core in a wide faint bell
-    const g = new THREE.CylinderGeometry(radius, radius * r1, length * len, 48, 24, true);
-    g.translate(0, -length * len / 2, 0);
-    const m = new THREE.ShaderMaterial({
-      name: 'VacuumPlume', ...SPACE_ADD, uniforms: { uLevel: { value: 0 }, uT: { value: 0 }, uColor: { value: new THREE.Color().setRGB(...color).multiplyScalar(gain) } },
-      vertexShader: `varying vec2 vUv2; varying vec3 vN, vV;
-void main() { vUv2 = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `uniform float uLevel, uT; uniform vec3 uColor; varying vec2 vUv2; varying vec3 vN, vV;
-void main() {
-  float down = clamp(1.0 - vUv2.y, 0.0, 1.0);          // interpolation can overshoot: never add negative light
-  float body = pow(max(abs(dot(normalize(vN), normalize(vV))), 1e-4), 1.6);
-  float a = body * exp(-3.4 * down) * (1.0 - down) * (0.93 + 0.07 * sin(40.0 * uT + 25.0 * down));
-  gl_FragColor = vec4(mix(uColor, vec3(1.0, 0.95, 0.9) * dot(uColor, vec3(0.5)), exp(-14.0 * down)) * a * uLevel, 1.0);
-}`,
-    });
-    const mesh = new THREE.Mesh(g, m); mesh.renderOrder = 50; group.add(mesh); mats.push(m);
-  }
-  group.visible = false;
-  return { group, set(level, t) { group.visible = level > 0.003; for (const m of mats) { m.uniforms.uLevel.value = level; m.uniforms.uT.value = t; } } };
 }
 
 function createPlasma(ctx) {

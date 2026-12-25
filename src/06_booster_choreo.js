@@ -73,8 +73,8 @@ function createBoosterChoreo(ctx) {
       out[0] = xAt(t); out[1] = look(yTab, t);
       out[2] = look(aTab, t) + w * (0.7 * Math.sin(1.7 * t + 0.6) + 0.25 * Math.sin(4.3 * t)) * DEG;
     } else {
-      const tau = t - T.CATCH;                                  // hanging from the catch points: a small, dying swing
-      const sway = 0.8 * DEG * Math.exp(-0.34 * tau) * Math.sin(1.5 * tau);
+      const tau = t - T.CATCH;                                  // hanging from the catch points: all but still, as on the broadcast
+      const sway = 0.04 * DEG * Math.exp(-0.34 * tau) * Math.sin(1.5 * tau);
       out[0] = XC + PIN * Math.sin(sway); out[1] = YC + PIN - PIN * Math.cos(sway); out[2] = Math.PI / 2 + sway;
     }
     return out;
@@ -82,10 +82,14 @@ function createBoosterChoreo(ctx) {
 
   // ── engines ──
   const centreLevel = keyed([[T.IGNITE, 0.85], [T.DOWN - 0.6, 0.9], [T.DOWN + 0.6, 0.72], [18, 0.60], [27, 0.55], [T.CATCH, 0.42]]);
-  const MID_COUNT = [3, 3, 3, 1];                               // the ring of ten, lit in four groups
+  // Which engines burn follows the broadcast's engine display and SpaceX's photo of the approach: thirteen light, one of
+  // the centre three drops out after a few seconds, then two centre and three middle engines carry the booster in; the
+  // last second hangs on two and one. The ring of ten is lit three at a time.
+  const LOST = 0, KEEP = [0, 3, 7], LAST = 3;
   const CENTRE_ON = [0, 1, 2].map((i) => T.IGNITE + i * T.ENGINE_STAGGER);
-  const MID_ON = [0, 1, 2, 3].map((i) => T.IGNITE + (3 + i) * T.ENGINE_STAGGER);
-  const CENTRE_OFF = [T.CUTOFF, T.CUTOFF - 0.35, T.CUTOFF - 0.35];
+  const MID_ON = Array.from({ length: 10 }, (_, i) => T.IGNITE + (3 + Math.floor(i / 3)) * T.ENGINE_STAGGER);
+  const MID_OFF = MID_ON.map((_, i) => i === LAST ? T.CUTOFF : KEEP.includes(i) ? T.PAIR_OFF : T.DOWN + 0.03 * i);
+  const CENTRE_OFF = [0, 1, 2].map((i) => i === LOST ? T.ENGINE_OUT : T.CUTOFF);
   const burn = (t, on, off) => smoothstep(on, on + 0.4, t) * (1 - smoothstep(off - 0.3, off, t));
   const flare = (t, on) => { const s = (t - on) / T.STARTUP_DUR; return s > 0 && s < 1 ? s : 0; };
 
@@ -97,7 +101,7 @@ function createBoosterChoreo(ctx) {
       t: 0, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), angle: 0,
       vel: new THREE.Vector3(), speed: 0, altitude: 0, angRate: 0, roll: 0,
       throttle: [0, 0, 0], startup: [0, 0, 0],                  // the three centre engines
-      mid: [0, 0, 0, 0], midStartup: [0, 0, 0, 0], outer: 0,    // the ring of ten, by group; the outer twenty stay off
+      mid: new Array(10).fill(0), midStartup: new Array(10).fill(0), outer: 0,    // the ring of ten; the outer twenty stay off
       lit: 0, gimbal: 0, fins: [0, 0, 0], arms: 0, caught: 0, vent: 0, phase: 'glide',
     };
   }
@@ -132,10 +136,10 @@ function createBoosterChoreo(ctx) {
       p.startup[i] = flare(t, CENTRE_ON[i]);
       if (p.throttle[i] > 0.005) p.lit++;
     }
-    for (let i = 0; i < 4; i++) {
-      p.mid[i] = 0.88 * burn(t, MID_ON[i], T.DOWN + 0.05 * i);
+    for (let i = 0; i < 10; i++) {
+      p.mid[i] = (KEEP.includes(i) ? lerp(0.88, level, smoothstep(T.DOWN - 0.6, T.DOWN + 0.6, t)) : 0.88) * burn(t, MID_ON[i], MID_OFF[i]);
       p.midStartup[i] = flare(t, MID_ON[i]);
-      if (p.mid[i] > 0.005) p.lit += MID_COUNT[i];
+      if (p.mid[i] > 0.005) p.lit++;
     }
     p.gimbal = gimbalAt(t);
 
@@ -145,7 +149,7 @@ function createBoosterChoreo(ctx) {
     p.fins[1] = busy * (6 * Math.sin(1.7 * t + 0.9) + 4 * Math.sin(3.6 * t + 2.2) + 5) * DEG;
     p.fins[2] = busy * (4 * Math.sin(2.3 * t + 2.0) + 2 * Math.sin(5.2 * t)) * DEG;
 
-    p.arms = smoothstep(T.CATCH - 5.6, T.CATCH - 1.4, t);
+    p.arms = smoothstep(T.CATCH - 3.0, T.CATCH - 0.2, t);
     p.caught = smoothstep(T.CATCH - 0.05, T.CATCH + 0.1, t);
     p.vent = smoothstep(T.CATCH + 0.9, T.CATCH + 2.4, t);
     p.phase = t < T.IGNITE ? 'glide' : t < T.DOWN ? 'brake' : t < T.CATCH ? 'approach' : t < T.CATCH + 1.4 ? 'touch' : 'held';
@@ -166,7 +170,6 @@ function createBoosterChoreo(ctx) {
   return {
     sample, newPose, enginePos, exhaustDir,
     duration: T.END, exposureTimes: [], exposureCount: 0,
-    midCount: MID_COUNT,
     phases: [
       { id: 'glide', t: 0 },
       { id: 'brake', t: T.IGNITE },
