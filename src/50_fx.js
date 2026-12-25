@@ -679,7 +679,7 @@ void main() {
   float nearK = smoothstep(0.35, 1.3, -mvc.z / aC.w), a = aS.x * nearK, rot = aS.y * 6.28318 + aS.z * (fract(aS.y * 7.7) - 0.5) * 2.0;
   vDisk = position.xy; vUv = vec2(vDisk.x * cos(rot) - vDisk.y * sin(rot), vDisk.x * sin(rot) + vDisk.y * cos(rot));
   vec2 off = vDisk * (aC.w * 0.5 * step(0.002, a)); mv.xy += off;
-  vec3 c = aS.w < 0.5 ? vec3(0.90, 0.90, 0.91) : aS.w < 1.5 ? vec3(0.70, 0.64, 0.55) : aS.w < 2.5 ? vec3(0.68, 0.67, 0.68) : mix(vec3(0.85, 0.48, 0.22), vec3(0.40, 0.35, 0.31), smoothstep(0.0, 0.25, aS.z));
+  vec3 c = aS.w < 0.5 ? vec3(0.90, 0.90, 0.91) : aS.w < 1.5 ? vec3(0.70, 0.64, 0.55) : aS.w < 2.5 ? vec3(0.68, 0.67, 0.68) : mix(vec3(0.85, 0.48, 0.22), vec3(0.56, 0.54, 0.53), smoothstep(0.0, 0.05, aS.z));
   vCol = vec4(c, a); vPar = vec4(0.35 * aS.z, aS.y * 10.0, 0.05, aS.w > 2.5 ? 2.2 * exp(-12.0 * aS.z) : 0.0);
   vSunV = (viewMatrix * vec4(uSunDir, 0.0)).xyz; vUpV = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
   vec3 toF = (viewMatrix * vec4(uFlamePos, 1.0)).xyz - mvc.xyz; float d2 = dot(toF, toF);
@@ -687,8 +687,8 @@ void main() {
   vEnv = vec3(fogFactor(length(mvc.xyz)), aC.y + viewMatrix[1][0] * off.x + viewMatrix[1][1] * off.y, aS.w < 0.5 ? 0.45 : 0.85);
   gl_Position = projectionMatrix * mv;
 }`;
-  const EXTINCTION = [90, 45, 85, 120];                                         // m2 per kg: how much a kilogram of each kind hides (assumed)
-  const PARTS = 4, WIDE = 1.55;                                                 // a tracer is drawn as a few puffs strewn over the width it has spread to
+  const EXTINCTION = [90, 45, 85, 18];                                          // m2 per kg: how much a kilogram of each kind hides (assumed)
+  const PARTS = 4, WIDE = 1.55;                                                 // a tracer is drawn as a few puffs strewn over the width it has spread to; the puff of lighting up spreads faster than the 4 m grid can show
   let smoke = null;
   function buildSmoke(d) {
     const n = d.n, N = n * PARTS, c = new THREE.InstancedBufferAttribute(new Float32Array(4 * N), 4), a = new THREE.InstancedBufferAttribute(new Float32Array(4 * N), 4);
@@ -707,7 +707,7 @@ void main() {
       for (let i = 0; i < n; i++) {
         const born = Math.ceil(d.birth[i] / d.every), o = i * K; if (t < born * d.every || d.mass[o + k] < 0.012) continue;
         const k0 = o + Math.max(born, k - 1), k1 = o + k, k2 = o + k + 1, k3 = o + Math.min(K - 1, k + 2), kind = +d.kind[i];
-        const D = Math.max(1, d.size[k1] + (d.size[k2] - d.size[k1]) * f) * WIDE, m = d.kg[i] * (d.mass[k1] + (d.mass[k2] - d.mass[k1]) * f), P = 0.72 * D;
+        const D = Math.max(1, d.size[k1] + (d.size[k2] - d.size[k1]) * f) * WIDE * (kind === 3 ? 1.2 + 0.3 * Math.min(t - d.birth[i], 6) : 1), m = d.kg[i] * (d.mass[k1] + (d.mass[k2] - d.mass[k1]) * f), P = 0.72 * D;
         const tau = 1.9 * EXTINCTION[kind] * m / PARTS / (P * P), al = 0.6 * (1 - Math.exp(-tau)) * sat((t - d.birth[i]) / 0.6);   // 1.9 = 1.5 / (pi/4): the middle of a puff is thicker than its mean
         for (let s = 0; s < PARTS; s++) {
           const q = i * PARTS + s;
