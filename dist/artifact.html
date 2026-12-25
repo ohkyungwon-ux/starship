@@ -4827,13 +4827,14 @@ attribute vec3 aAnchor;
 attribute float aThr;
 uniform vec2 uSize;        // radius and length of the solved box (m)
 uniform vec2 uGimbalSC;
+uniform float uHull;       // the share of that radius the flame really fills
 varying vec3 vP, vCam, vUp;
 varying vec4 vInfo;        // thrust, seed, height of the nozzle above ground, haze between here and the eye
 ${ctx.glsl.fog}
 void main() {
   vec3 ax = vec3(uGimbalSC.x, -uGimbalSC.y, 0.0), ux = vec3(uGimbalSC.y, uGimbalSC.x, 0.0);
   float lit = step(0.004, aThr);
-  vP = vec3(position.x * uSize.x, position.z * uSize.x, -position.y * uSize.y) * lit;      // x, z across the jet, then along it
+  vP = vec3(position.x * uSize.x * uHull, position.z * uSize.x * uHull, -position.y * uSize.y) * lit;      // x, z across the jet, then along it
   vec3 lp = aAnchor + ux * vP.x + vec3(0.0, 0.0, vP.y) + ax * vP.z;
   mat3 m = mat3(modelMatrix);
   vec3 c = (cameraPosition - modelMatrix[3].xyz) * m - aAnchor, up = vec3(0.0, 1.0, 0.0) * m;
@@ -4845,7 +4846,7 @@ void main() {
   const FS = /* glsl */`
 uniform sampler2D uAtlas;
 uniform vec2 uSize, uGimbalSC, uLook;     // uLook: 1 a dense sooty bundle, 1 the ship's violet
-uniform float uTiles, uTimeP, uGain, uVacuum, uPath;     // uPath: evens out how much deeper a bundle is than one jet
+uniform float uHull, uTiles, uTimeP, uGain, uVacuum, uPath;     // uPath: evens out how much deeper a bundle is than one jet
 uniform vec3 uTile, uLevel;               // the solved levels: tile numbers and thrusts
 varying vec3 vP, vCam, vUp;
 varying vec4 vInfo;
@@ -4856,7 +4857,7 @@ void main() {
   if (thr < 0.004) discard;
   vec3 rd = normalize(vP - vCam);
   // the stretch of the line of sight inside the solved box
-  float a = max(dot(rd.xy, rd.xy), 1e-6), b = dot(vCam.xy, rd.xy), c = dot(vCam.xy, vCam.xy) - uSize.x * uSize.x, h = sqrt(max(b * b - a * c, 0.0));
+  float a = max(dot(rd.xy, rd.xy), 1e-6), b = dot(vCam.xy, rd.xy), c = dot(vCam.xy, vCam.xy) - uSize.x * uSize.x * uHull * uHull, h = sqrt(max(b * b - a * c, 0.0));
   float z0 = -vCam.z / rd.z, z1 = (uSize.y - vCam.z) / rd.z;
   float t0 = max(max((-b - h) / a, min(z0, z1)), 0.0), t1 = min((-b + h) / a, max(z0, z1));
   float drop = dot(rd, vUp), floorT = (0.3 - vInfo.z - dot(vCam, vUp)) / (abs(drop) < 1e-4 ? 1e-4 : drop);
@@ -4873,7 +4874,7 @@ void main() {
     vec3 p = vCam + rd * t;
     vec2 q = vec2(length(p.xy) / uSize.x, p.z / uSize.y);
     vec3 f = mix(tile(k0, q), tile(k1, q), w); f.xy *= f.xy;
-    float edge = (1.0 - smoothstep(0.45, 0.99, q.y)) * (1.0 - smoothstep(0.86, 1.0, q.x)) * mix(1.0, smoothstep(-0.03, 0.03, q.y), uLook.x);      // the lips of a bundle would else bloom into a bar
+    float edge = (1.0 - smoothstep(0.45, 0.99, q.y)) * (1.0 - smoothstep(0.8 * uHull, uHull, q.x)) * mix(1.0, smoothstep(-0.03, 0.03, q.y), uLook.x);      // the lips of a bundle would else bloom into a bar
     sum += vec3(f.x, f.y, smoothstep(mix(0.30, 0.16, uLook.x), mix(0.72, 0.56, uLook.x), f.z)) * (uPath * edge * 2.5 * pow(m, 1.5) * L * (hi - lo) / float(STEPS));
   }
   vec3 pc = vCam + rd * tc; float far = pc.z / uSize.y;
@@ -4907,11 +4908,11 @@ void main() {
     const u = {
       uFogColor: ctx.shared.uFogColor, uFogDensity: ctx.shared.uFogDensity, uAtlas: { value: atlas }, uTiles: { value: NT }, uSize: { value: new THREE.Vector2(f0.r, f0.z) },
       uTile: { value: new THREE.Vector3(at(0).tile, at(1).tile, at(2).tile) }, uLevel: { value: new THREE.Vector3(at(0).throttle, at(1).throttle, at(2).throttle) },
-      uGimbalSC: { value: new THREE.Vector2(0, 1) }, uLook: { value: new THREE.Vector2(...(o.look || [0, 1])) }, uTimeP: { value: 0 }, uGain: { value: o.gain || 1 }, uVacuum: { value: f0.space ? 1 : 0 }, uPath: { value: 1 / Math.sqrt(f0.engines) },
+      uGimbalSC: { value: new THREE.Vector2(0, 1) }, uLook: { value: new THREE.Vector2(...(o.look || [0, 1])) }, uTimeP: { value: 0 }, uGain: { value: o.gain || 1 }, uVacuum: { value: f0.space ? 1 : 0 }, uHull: { value: f0.space ? 1 : 0.5 }, uPath: { value: 1 / Math.sqrt(f0.engines) },
     };
     const mat = new THREE.ShaderMaterial({
       name: 'eulerJet', uniforms: u, vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false, side: THREE.FrontSide, fog: false, toneMapped: false,
-      defines: { STEPS: o.lite ? 10 : ctx.quality && ctx.quality.tier === 'low' ? 14 : 28, GLOW_FEW: '0.45', GLOW_MANY: '2.6', BURN_FEW: '1.5', BURN_MANY: '0.22', CORE_FEW: '0.6', CORE_MANY: '1.7' },
+      defines: { STEPS: o.lite ? 10 : ctx.quality && ctx.quality.tier === 'low' ? 12 : 22, GLOW_FEW: '0.45', GLOW_MANY: '2.6', BURN_FEW: '1.5', BURN_MANY: '0.22', CORE_FEW: '0.6', CORE_MANY: '1.7' },
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     });
     const mesh = new THREE.Mesh(g, mat); mesh.name = 'eulerJets'; mesh.frustumCulled = false; mesh.renderOrder = 50; mesh.visible = false;
