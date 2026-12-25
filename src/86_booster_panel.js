@@ -46,9 +46,11 @@ function createBoosterPanel(root, choreo, onSeek) {
   const STEPS = [
     [0, '무동력 하강', '그리드 핀으로 자세를 잡으며 낙하'],
     [T.IGNITE, '13기 점화', '가운데 3기와 안쪽 고리 10기'],
-    [T.DOWN, '3기로 전환', '안쪽 고리 10기 정지'],
+    [T.ENGINE_OUT, '가운데 1기 꺼짐', '중계 엔진 표시등에서 T+6:09쯤 · 12기로 계속'],
+    [T.DOWN, '5기로 전환', '가운데 2기와 중간 고리 3기 (공식 사진과 같은 배치)'],
     [15.0, '타워 쪽으로 이동', '바다 쪽에서 두 팔 사이로 들어감'],
-    [T.CATCH - 5.6, '팔 닫기', '핀 아래로 레일이 들어옴'],
+    [T.CATCH - 3.0, '팔 닫기', '핀 아래로 레일이 들어옴'],
+    [T.PAIR_OFF, '3기로 전환', '중간 고리 2기 정지'],
     [T.CATCH, '접촉', '두 핀의 받침이 레일에 닿음'],
     [T.CUTOFF, '모두 정지', '팔에 실린 뒤'],
   ];
@@ -90,7 +92,7 @@ function createBoosterPanel(root, choreo, onSeek) {
   const ref = section('제원');
   const dl = el('dl', 'spec');
   [['항목', '공개값', '이 장면'], ['길이', '72.3 m', B.length + ' m'], ['지름', '9 m', 2 * B.radius + ' m'], ['엔진', '33', '33'], ['그리드 핀', '3', '3'], ['핀 크기 *', '–', B.finSpan + ' × ' + B.finWidth + ' m'],
-    ['착륙 연소 *', '–', '13 → 3기'], ['받침 높이 (노즐 끝 기준) *', '–', (B.length / 2 + B.catchPinY).toFixed(1) + ' m']].forEach((r, i) => {
+    ['착륙 연소 *', '–', '13 → 12 → 5 → 3기'], ['받침 높이 (노즐 끝 기준) *', '–', (B.length / 2 + B.catchPinY).toFixed(1) + ' m']].forEach((r, i) => {
     dl.append(el('dt', i ? '' : 'hd', r[0]), el('dd', i ? '' : 'hd', r[1]), el('dd', i ? '' : 'hd', r[2]));
   });
   ref.s.appendChild(dl);
@@ -154,7 +156,7 @@ function createBoosterPanel(root, choreo, onSeek) {
       g.globalAlpha = 1;
     };
     dot(3, 1.1, 0.5, (i) => p.throttle[i]);
-    dot(10, 2.5, 0.05, (i) => p.mid[Math.floor(i / 3)]);
+    dot(10, 2.5, 0.05, (i) => p.mid[i]);
     dot(20, 4.3, 0.025, () => 0);
   }
 

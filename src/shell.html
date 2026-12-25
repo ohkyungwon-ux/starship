@@ -237,6 +237,8 @@
   .tele .spec .hd { font-family: var(--font-sans); font-size: 11px; color: var(--muted); }
   .tele .eq { margin: 2px 0 0; font-family: var(--font-mono); font-size: 12px; color: var(--steel); }
   .tele .csv { align-self: flex-start; }
+  .flow { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); top: 112px; width: 236px; height: 330px; border: 1px solid var(--line); border-radius: 8px; pointer-events: none; }
+  .info .downloads { display: flex; flex-wrap: wrap; gap: 6px; }
   .tele textarea { flex: none; width: 100%; height: 96px; padding: 6px 8px; resize: vertical; border: 1px solid var(--line); border-radius: 6px; background: rgba(9, 12, 15, 0.55); color: var(--steel); font-family: var(--font-mono); font-size: 11px; white-space: pre; }
   /* slate glyphs: the pose as a small silhouette, and one lamp per centre engine */
   .readouts .att svg { display: block; width: 24px; height: 24px; color: var(--steel); }
@@ -256,6 +258,7 @@
   @media (max-width: 640px) {
     .readouts { gap: 14px; }
     .tele { top: 112px; }
+    .flow { top: 134px; width: 164px; height: 236px; }
     .tools { margin-left: 0; }
     /* the scrubber takes a full row of its own above the transport buttons */
     .row.transport { flex-wrap: wrap; row-gap: 2px; }
@@ -329,6 +332,7 @@
         <button class="text-btn" id="ghosts" type="button" aria-pressed="false" title="누를 때마다 끔 → 지나온 자리 → 전체 궤적 (G)">다중 노출</button>
         <button class="text-btn" id="frame" type="button" aria-pressed="false" title="원본 사진과 같은 세로 2:3 화면으로 봅니다">2:3 프레임</button>
         <button class="text-btn" id="teleBtn" type="button" aria-pressed="false" aria-controls="tele" title="플랩, 노즐, 자세 값을 보여 줍니다 (T)">계기</button>
+        <button class="text-btn" id="flowBtn" type="button" aria-pressed="true" title="포획 장면에서 기체 둘레의 공기 흐름을 보여 줍니다 (C)">흐름</button>
         <button class="icon-btn" id="sound" type="button" aria-pressed="false" aria-label="소리">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path id="soundWave" d="M15.5 9.5a4 4 0 0 1 0 5M18 7a7.5 7.5 0 0 1 0 10" opacity="0.35"/></svg>
         </button>
@@ -341,6 +345,8 @@
       </div>
     </div>
   </div>
+
+  <canvas class="flow" id="flow" role="img" aria-label="기체 둘레 공기 속도의 CFD 단면. 수치는 데이터 파일에 있습니다." hidden></canvas>
 
   <aside class="tele" id="tele" aria-label="계기" hidden>
     <nav class="jump" id="teleJump" aria-label="계기 항목으로 가기">
@@ -448,14 +454,21 @@
     <p><b>1장(발사)</b>의 속도와 고도는 공개된 추력과 추진제량으로 계산했습니다. 기체 무게, 비추력, 항력은 가정값이고 방향은 정해 둔 것입니다. 2–4장의 고도, 속도, 자세는 모두 연출값입니다.</p>
     <p><b>타워</b>는 실제와 다릅니다. 실제 16차 비행은 2번 발사대 한 곳에서 발사하고 두 번 다 그 타워로 잡았습니다. 여기서는 1번 타워에서 발사해 우주선을 잡고, 부스터는 2번 타워가 잡습니다.</p>
     <p><b>5장(우주선 포획)</b>은 다중 노출 사진 속 열다섯 개 노출의 위치와 기울기를 재서 곡선으로 이은 것입니다. 사진과 달리 2번 타워에는 앞서 잡은 부스터가 걸려 있습니다.</p>
+    <p><b>엔진</b>이 켜지고 꺼지는 순서는 공개 중계 영상의 엔진 표시등과 공식 사진에 맞췄습니다. 부스터는 13기로 시작해 12, 5, 3기로, 우주선은 3기로 시작해 2, 1기로 줄입니다. 가운데 한 기가 언제 멈췄는지는 자료마다 설명이 달라 중계 표시등을 따랐습니다.</p>
+    <p><b>하늘</b>은 영상 속 맑은 하늘의 색을 옮겼고, 해의 위치는 발사장의 위도와 그 시각으로 계산했습니다. 구름은 연출입니다.</p>
+    <p><b>불꽃과 연기</b>는 두 방정식을 이어 풀어 그렸습니다. 노즐 뒤의 초음속 연소가스는 압축성 오일러 방정식으로, 그 아래의 느린 연기와 수증기는 격자 볼츠만법(LBM)으로 풀었고, 오일러 쪽의 운동량, 열, 가스량이 LBM으로 넘어갑니다. 빛깔은 영상에 맞췄고, 엔진 내부 조건과 물안개의 양은 가정값입니다.</p>
+    <p><b>흐름 단면</b>은 두 번의 포획에서 몇 시점을 골라 푼 정상 상태 CFD입니다. 압축성을 넣지 않아 빠른 구간의 항력은 실제보다 작게 나옵니다. 화면의 움직임에는 영향을 주지 않습니다.</p>
     <p>계기 패널의 제어 시퀀스, 포획탑 평면도, 접촉 점검, 제원 대조, 참고 계산은 별도의 포획 시뮬레이터에서 쓰는 구성을 옮겨 온 것입니다. 표시만 옮겼고, 운동 방정식이나 제어 법칙을 풀지는 않습니다.</p>
+    <h3>데이터</h3>
+    <p>다섯 장의 모든 값을 1/30초 간격으로 내려받습니다. 열마다 연출값, 계산값, 가정에 기댄 추정값, CFD 값을 구분했습니다. 불꽃(오일러)과 연기(LBM)의 계산값은 따로 받습니다.</p>
+    <p class="downloads" id="downloads"></p>
     <h3>조작</h3>
     <dl>
       <dt>Space</dt><dd>재생 / 일시정지</dd>
       <dt>← →</dt><dd>1초 이동 (Shift와 함께 0.1초)</dd>
       <dt>[ · ]</dt><dd>앞 장 · 다음 장으로 가기</dd>
-      <dt>1 – 9</dt><dd>카메라 바꾸기</dd>
-      <dt>G · T</dt><dd>다중 노출 (끔 → 지나온 자리 → 전체) · 계기 패널</dd>
+      <dt>1 – 9 · 0</dt><dd>카메라 바꾸기</dd>
+      <dt>G · T · C</dt><dd>다중 노출 (끔 → 지나온 자리 → 전체) · 계기 패널 · 흐름 단면</dd>
       <dt>M · F · H</dt><dd>소리 · 전체 화면 · 화면 글자 숨기기</dd>
       <dt>끌기 · 휠</dt><dd>자유 시점으로 돌리기 · 당기기</dd>
     </dl>

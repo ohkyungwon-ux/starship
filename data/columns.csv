@@ -1,0 +1,74 @@
+key,unit,kind,label,chapters
+t,s,scene,장 안의 시각,launch staging booster entry ship
+mission,s,scene,이륙 뒤 시각,launch staging booster entry ship
+phase,,scene,단계,launch staging booster entry ship
+x,m,scene,위치 x (바다 쪽),launch staging booster entry ship
+y,m,scene,위치 y (위),launch staging booster entry ship
+z,m,scene,위치 z (남쪽),launch staging booster entry ship
+altitude,m,scene,고도,launch staging booster entry ship
+vx,m/s,scene,속도 x,launch staging booster entry ship
+vy,m/s,scene,속도 y,launch staging booster entry ship
+speed,m/s,scene,속력,launch staging booster entry ship
+ax,m/s2,derived,가속도 x,launch staging booster entry ship
+ay,m/s2,derived,가속도 y,launch staging booster entry ship
+felt,g,derived,기체가 느끼는 가속도,launch staging booster entry ship
+nose,deg,scene,기수 방향 (수평 기준),launch staging booster entry ship
+rate,deg/s,scene,회전 속도,launch staging booster entry ship
+aoa,deg,derived,진행 방향과 기수 사이 각,launch staging booster entry ship
+gimbal,deg,scene,노즐 꺾임각,launch staging booster entry ship
+mach,,derived,마하 수,launch staging booster entry ship
+q,Pa,derived,동압,launch staging booster entry ship
+rho,kg/m3,derived,공기 밀도,launch staging booster entry ship
+lit,,scene,켜진 엔진 수,launch staging booster entry ship
+b01,0-1,scene,부스터 엔진 1 (가운데),launch staging booster
+b02,0-1,scene,부스터 엔진 2 (가운데),launch staging booster
+b03,0-1,scene,부스터 엔진 3 (가운데),launch staging booster
+b04,0-1,scene,부스터 엔진 4 (중간 고리),launch staging booster
+b05,0-1,scene,부스터 엔진 5 (중간 고리),launch staging booster
+b06,0-1,scene,부스터 엔진 6 (중간 고리),launch staging booster
+b07,0-1,scene,부스터 엔진 7 (중간 고리),launch staging booster
+b08,0-1,scene,부스터 엔진 8 (중간 고리),launch staging booster
+b09,0-1,scene,부스터 엔진 9 (중간 고리),launch staging booster
+b10,0-1,scene,부스터 엔진 10 (중간 고리),launch staging booster
+b11,0-1,scene,부스터 엔진 11 (중간 고리),launch staging booster
+b12,0-1,scene,부스터 엔진 12 (중간 고리),launch staging booster
+b13,0-1,scene,부스터 엔진 13 (중간 고리),launch staging booster
+b14,0-1,scene,부스터 엔진 14 (바깥 고리),launch staging booster
+b15,0-1,scene,부스터 엔진 15 (바깥 고리),launch staging booster
+b16,0-1,scene,부스터 엔진 16 (바깥 고리),launch staging booster
+b17,0-1,scene,부스터 엔진 17 (바깥 고리),launch staging booster
+b18,0-1,scene,부스터 엔진 18 (바깥 고리),launch staging booster
+b19,0-1,scene,부스터 엔진 19 (바깥 고리),launch staging booster
+b20,0-1,scene,부스터 엔진 20 (바깥 고리),launch staging booster
+b21,0-1,scene,부스터 엔진 21 (바깥 고리),launch staging booster
+b22,0-1,scene,부스터 엔진 22 (바깥 고리),launch staging booster
+b23,0-1,scene,부스터 엔진 23 (바깥 고리),launch staging booster
+b24,0-1,scene,부스터 엔진 24 (바깥 고리),launch staging booster
+b25,0-1,scene,부스터 엔진 25 (바깥 고리),launch staging booster
+b26,0-1,scene,부스터 엔진 26 (바깥 고리),launch staging booster
+b27,0-1,scene,부스터 엔진 27 (바깥 고리),launch staging booster
+b28,0-1,scene,부스터 엔진 28 (바깥 고리),launch staging booster
+b29,0-1,scene,부스터 엔진 29 (바깥 고리),launch staging booster
+b30,0-1,scene,부스터 엔진 30 (바깥 고리),launch staging booster
+b31,0-1,scene,부스터 엔진 31 (바깥 고리),launch staging booster
+b32,0-1,scene,부스터 엔진 32 (바깥 고리),launch staging booster
+b33,0-1,scene,부스터 엔진 33 (바깥 고리),launch staging booster
+fin1,deg,scene,그리드 핀 1,launch staging booster
+fin2,deg,scene,그리드 핀 2,launch staging booster
+fin3,deg,scene,그리드 핀 3,launch staging booster
+mass,kg,estimate,질량,launch booster ship
+force,N,estimate,중력 말고 필요한 힘,launch booster ship
+s1,0-1,scene,우주선 엔진 1 (가운데),staging entry ship
+s2,0-1,scene,우주선 엔진 2 (가운데),staging entry ship
+s3,0-1,scene,우주선 엔진 3 (가운데),staging entry ship
+s4,0-1,scene,우주선 엔진 4 (진공용),staging entry ship
+s5,0-1,scene,우주선 엔진 5 (진공용),staging entry ship
+s6,0-1,scene,우주선 엔진 6 (진공용),staging entry ship
+armOpen,deg,scene,팔 벌림각,booster ship
+pinGap,m,scene,받침과 레일의 높이 차,booster ship
+offset,m,scene,포획점까지 수평 거리,booster ship
+cfdDrag,N,cfd,"흐름 방향의 힘 (양수는 항력, 음수는 엔진 분사가 꼬리 쪽 공기를 끌어내는 흡입)",booster ship
+cfdSide,N,cfd,옆힘 (흐름에 수직),booster ship
+cfdCd,,cfd,항력 계수 (엔진이 꺼져 있을 때만),booster ship
+flapFwd,deg,scene,앞 플랩,entry ship
+flapAft,deg,scene,뒤 플랩,entry ship

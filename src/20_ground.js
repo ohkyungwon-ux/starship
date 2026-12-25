@@ -161,6 +161,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyColor;
 uniform sampler2D uNoiseTile;
 varying vec3 vWorld;
+${ctx.glsl.shadow}
 ${ctx.glsl.noise}
 ${ctx.glsl.fog}
 
@@ -171,9 +172,9 @@ const float ROAD_Z = ${fl(C.ROAD.z)};
 const float ROAD_HW = ${fl(C.ROAD.halfWidth)};
 
 // albedos (linear)
-const vec3 C_VEG = vec3(0.100, 0.120, 0.060);      // olive marsh vegetation
-const vec3 C_VEGD = vec3(0.070, 0.088, 0.048);     // dense dark scrub
-const vec3 C_VEGY = vec3(0.150, 0.165, 0.072);     // low yellow-green marsh
+const vec3 C_VEG = vec3(0.105, 0.112, 0.062);      // olive marsh vegetation
+const vec3 C_VEGD = vec3(0.074, 0.082, 0.048);     // dense dark scrub
+const vec3 C_VEGY = vec3(0.158, 0.156, 0.080);     // low yellow-green marsh
 const vec3 C_VEGT = vec3(0.200, 0.180, 0.110);     // dry tan grass
 const vec3 C_MUD = vec3(0.200, 0.180, 0.150);      // tidal mud
 const vec3 C_MUDW = vec3(0.140, 0.127, 0.105);     // wet mud
@@ -553,8 +554,9 @@ ${clearingCode}
   float dS = 0.2 * nB.b + 0.35 * nC.b + 0.55 * nD.b;
   alb *= exp(grass * dG * 0.7 + (1.0 - grass) * (1.0 - refl) * dS);
 
-  // -- flat overcast shading of an upward-facing plane, plus the sky mirrored in the water --
-  vec3 irr = uSkyColor + uSunColor * max(uSunDir.y, 0.0);
+  // -- daylight on an upward-facing plane, plus the sky mirrored in the water --
+  float lit = sunLit(vWorld);
+  vec3 irr = uSkyColor * mix(0.8, 1.0, lit) + uSunColor * max(uSunDir.y, 0.0) * lit;
   vec3 col = alb * irr;
   float c1 = 1.0 - vy;
   float c3 = c1 * c1 * c1;
@@ -761,6 +763,7 @@ uniform vec3 uGroundColor;
 varying vec2 vUv;
 varying vec4 vTint;        // green hue mix, dryness bias, brightness, optical depth of the clump
 varying vec3 vWorld;
+${ctx.glsl.shadow}
 ${ctx.glsl.fog}
 void main() {
   vec4 tx = texture2D(uBlades, vUv);
@@ -770,9 +773,9 @@ void main() {
   float dry = clamp(tx.g * 1.15 + (vTint.y - 0.5) * 0.9, 0.0, 1.0);
   vec3 green = mix(vec3(0.084, 0.098, 0.028), vec3(0.142, 0.158, 0.040), vTint.x);
   vec3 alb = mix(green, vec3(0.228, 0.185, 0.075), dry) * (0.55 + 0.62 * tx.r) * vTint.z;
-  // overcast ambient; skylight dies away exponentially with depth below the top of the clump
+  // sun and skylight die away exponentially with depth below the top of the clump
   float ao = max(exp(-vTint.w * (1.0 - vUv.y)), 0.09);
-  vec3 irr = (uSkyColor + uSunColor * max(uSunDir.y, 0.0)) * ao + uGroundColor * (1.0 - ao) * 0.25;
+  vec3 irr = (uSkyColor + uSunColor * max(uSunDir.y, 0.0) * sunLit(vWorld)) * ao + uGroundColor * (1.0 - ao) * 0.25;
   vec3 col = applyFog(alb * irr, length(vWorld - cameraPosition));
   gl_FragColor = vec4(col, cov);
 }

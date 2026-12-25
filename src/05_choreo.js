@@ -168,7 +168,7 @@ function createChoreo(ctx) {
   // engine figures give, so the readout never shows a level a running engine could not hold.
   const flameTrack = track(
     [T.IGNITE, E[5], E[6], E[7], E[8], E[9], E[10], E[11], E[12], E[13], tAbove, T.CATCH],
-    [0.40, 0.40, 0.42, 0.46, 0.50, 0.55, 0.62, 0.75, 0.95, 0.62, 0.48, 0.40],
+    [0.40, 0.40, 0.42, 0.46, 0.50, 0.55, 0.62, 0.75, 0.95, 0.62, 0.62, 0.55],
   );
   const gimbalTrack = track(
     [E[5], E[6], E[7], E[8], E[9], E[10], E[11], E[12], 0.5 * (E[12] + E[13]), E[13], tAbove, T.CATCH],
@@ -178,9 +178,9 @@ function createChoreo(ctx) {
   const flapAftTrack = track([0, E[5] - 0.2, E[6], E[7], T.CATCH], [0.42, 0.42, 1.30, 1.36, 1.32]);
   // Engine order, as the broadcast's engine indicator shows it. Index 0 is the centre engine that sits alone on its
   // side of the triangle; 1 and 2 are the pair. The pair lights first, then the lone one; the lone one shuts down
-  // part-way through the descent; the pair carries on to the arms and stops one after the other.
+  // part-way through the descent, one of the pair a few seconds before contact, and the last once the arms hold the ship.
   const ENGINE_ON = [T.IGNITE + 2 * T.ENGINE_STAGGER, T.IGNITE, T.IGNITE + T.ENGINE_STAGGER];
-  const ENGINE_OFF = [T.IGNITE + T.SINGLE_OFF, T.CUTOFF - 0.7, T.CUTOFF];
+  const ENGINE_OFF = [T.IGNITE + T.SINGLE_OFF, T.IGNITE + T.PAIR_OFF, T.CUTOFF];
 
   const tmp2 = [0, 0];
   const PIN = C.SHIP.catchPinY;
@@ -197,9 +197,9 @@ function createChoreo(ctx) {
       ang += w * (1.3 * Math.sin(2.2 * t + 0.4) + 0.6 * Math.sin(5.6 * t + 1.7)) * DEG;
     }
     if (t > T.CATCH) {
-      // hanging from the pins: a small, dying pendulum swing about them
+      // hanging from the pins: all but still, as on the broadcast
       const tau = t - T.CATCH;
-      const sway = 1.5 * DEG * Math.exp(-0.32 * tau) * Math.sin(1.9 * tau);
+      const sway = 0.06 * DEG * Math.exp(-0.32 * tau) * Math.sin(1.9 * tau);
       ang += sway;
       x = C.CATCH.x + PIN * Math.sin(sway);
       y = C.CATCH.y + PIN - PIN * Math.cos(sway);
@@ -262,8 +262,8 @@ function createChoreo(ctx) {
     p.flaps.fwd = flapFwdTrack(t) + flutter * (0.09 * Math.sin(2.1 * t) + 0.04 * Math.sin(6.3 * t + 2.0));
     p.flaps.aft = flapAftTrack(t) + flutter * (0.08 * Math.sin(2.7 * t + 1.0) + 0.04 * Math.sin(5.1 * t + 0.3));
 
-    // tower arms close once the tail flaps have passed below them
-    p.arms = t >= T.CATCH ? 1 : (c3[0] < 60 ? smoothstep(C.CATCH.y + 20.5, C.CATCH.y + 3.0, c3[1]) : 0);
+    // tower arms: open until the tail flaps are well below them, shut just as the pins come down on the rails
+    p.arms = smoothstep(T.CATCH - 2.9, T.CATCH - 0.2, t);
     p.caught = smoothstep(T.CATCH - 0.05, T.CATCH + 0.1, t);
     p.vent = smoothstep(T.CATCH + 0.8, T.CATCH + 2.6, t);
 

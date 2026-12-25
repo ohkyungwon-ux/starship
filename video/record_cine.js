@@ -58,6 +58,8 @@ function filmOverlay(g, api, f) {
   g.fillStyle = 'rgba(232,237,241,0.86)'; g.font = '400 26px ' + FONT;
   g.fillText(f.tail ? '우주선이 지나온 각 순간의 자세를 겹쳐 봅니다.' : text('capLine'), 60, H - 60);
   if (f.tail) return;
+  api.drawFlow(g, 60, 132, 300, 430, { font: FONT });              // the solved air flow, during the two catches
+  g.textBaseline = 'alphabetic';
   const engines = f.ch === 'ship' ? document.querySelectorAll('#lamps .on').length + '기' : text('roEng');
   [['엔진', engines], ['속도', text('roSpd') + ' ' + text('roSpdU')], ['고도', text('roAlt') + ' ' + text('roAltU')]].forEach(([name, value], i) => {
     const x = W - 60 - (i ? i * 230 - 70 : 0);
@@ -81,7 +83,7 @@ export async function recordFilm(o = {}) {
   Object.assign(state, { recording: true, done: 0, total: list.length, error: null });
   try {
     fitStage(o, api);
-    await document.fonts.ready;
+    await document.fonts.ready; await api.flowLoaded;
     const canvas = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [c, c.getContext('2d')]; };
     const [still, sg] = canvas(), [out, g] = canvas();
     let held = '', chapter = '';

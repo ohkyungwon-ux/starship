@@ -34,10 +34,15 @@ async function boot() {
   const ctx = createContext(THREE, renderer, scene);
   scene.fog = new THREE.FogExp2(ctx.fog.color, ctx.fog.density);
 
-  // the veiled sun: one soft directional light, matching ctx.light.sunColor
-  const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1.0, 0.957, 0.891), Math.PI * 0.46);
-  sun.position.copy(ctx.light.sunDir).multiplyScalar(1000);
-  scene.add(sun);
+  // the sun: one directional light, matching ctx.light.sunColor, whose shadow map covers the tower in play and its pad
+  const SUN = ctx.light.sunColor.r, SHADOW_HALF = 250;
+  const sun = new THREE.DirectionalLight(ctx.light.sunColor.clone().multiplyScalar(1 / SUN), Math.PI * SUN);
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  sun.castShadow = true; sun.shadow.mapSize.setScalar(ctx.quality.tier === 'low' ? 2048 : 4096);
+  Object.assign(sun.shadow.camera, { left: -SHADOW_HALF, right: SHADOW_HALF, top: SHADOW_HALF, bottom: -SHADOW_HALF, near: 100, far: 1700 });
+  sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.12;
+  ctx.shared.uShadowMat.value = sun.shadow.matrix;
+  scene.add(sun, sun.target);
 
   const choreo = createChoreo(ctx);
   ctx.choreo = choreo;
@@ -69,7 +74,8 @@ async function boot() {
   const ground = safe('ground', () => createGround(ctx), { group: grp(), update() {} });
   const site = safe('site', () => createSite(ctx), { group: grp(), setArms() {}, update() {} });
   const ship = safe('ship', () => createShip(ctx), null) || stubShip();
-  const fx = safe('fx', () => createFX(ctx), { world: grp(), createPlume: stubPlume, update() {}, hide() {} });
+  const gas = safe('gas', () => createGas(ctx, GAS_FILM), { loaded: Promise.resolve(), jets: () => ({ mesh: grp(), set() {} }), smoke: () => null });
+  const fx = safe('fx', () => createFX(ctx, { gas, id: 'ship' }), { world: grp(), createPlume: stubPlume, update() {}, hide() {} });
   const plume = safe('plume', () => fx.createPlume(ship), null) || stubPlume();
   const post = safe('post', () => createPost(ctx), fallbackPost);
   const audio = safe('audio', () => createAudio(ctx), { enable() {}, disable() {}, isEnabled: () => false, update() {}, setTimeline() {} });
@@ -82,58 +88,73 @@ async function boot() {
   };
   const boosterFx = safe('booster fx', () => createFX(ctx, {
     choreo: boosterChoreo, T: BT, home: new THREE.Vector3(C.TOWER_B.x + C.CATCH.x, C.TOWER_B.armTopY - C.BOOSTER.catchPinY, C.TOWER_B.z),
-    mount: { x: C.TOWER_B.x + C.MOUNT.x, z: C.TOWER_B.z, topY: C.MOUNT.topY, radius: C.MOUNT.radius },
-    engineY: C.BOOSTER.engineY, plumeMax: C.BOOSTER.plumeMax, vents: [[4.7, 30, 0], [4.7, -27, 1.5]], haze: 1.6, light: fx.light,
+    engineY: C.BOOSTER.engineY, plumeMax: C.BOOSTER.plumeMax, vents: [[4.7, 30, 0], [4.7, -27, 1.5]], gas, id: 'booster', light: fx.light,
   }), { world: grp(), createPlume: stubPlume, update() {}, hide() {} });
-  // The centre engines burn as one plume, the ring of ten as four more (three jets each, the last one alone),
-  // all drawing together on the hull's axis as they leave the vehicle.
-  const jetPlume = (from, anchors, gain) => {
-    const pl = from.createPlume({ engineAnchors: anchors, nozzleRadius: booster.nozzleRadius }, { mid: [0, 0], gain });
+  // Thirteen or more engines burn as one dense bundle, solved and drawn as such; once only a few are left, each has a jet of its own.
+  // Flame looks [dense bundle, ship], see 49_jets.js.
+  const LOOK_MANY = [1, 0], LOOK_FEW = [0, 0], look = [1, 0], onAxis = [new THREE.Vector3(0, C.BOOSTER.engineY, 0)];
+  const jetPlume = (from, anchors, flame) => {
+    const pl = from.createPlume({ engineAnchors: anchors }, { flame, look: LOOK_MANY });
     booster.group.add(pl.group); return pl;
   };
+  const bundle = (field) => { const j = gas.jets({ anchors: onAxis, fields: [field], look: LOOK_MANY }); booster.group.add(j.mesh); return j; };
+  const thirteen = safe('booster bundle', () => bundle('thirteen'), { mesh: grp(), set() {} }), all33 = safe('launch bundle', () => bundle('all'), { mesh: grp(), set() {} });
+  const bundleSet = { throttle: [0], gimbal: 0, time: 0, level: 1 };
   const ringOf3 = (list, k) => [0, 1, 2].map((j) => list[Math.min(list.length - 1, 3 * k + j)]);
   const boosterPlumes = safe('booster plume', () => {
-    const list = [jetPlume(boosterFx, booster.engineAnchors, 0.75)];
-    for (let k = 0; booster.midAnchors && k < 4; k++) list.push(jetPlume(boosterFx, ringOf3(booster.midAnchors, k), k < 3 ? 0.3 : 0.1));
+    const list = [jetPlume(boosterFx, booster.engineAnchors, true)];
+    for (let k = 0; booster.midAnchors && k < 4; k++) list.push(jetPlume(boosterFx, ringOf3(booster.midAnchors, k), true));
     return list;
   }, []);
 
   // the launch: all 33 engines, in twelve such plumes, and a cloud off mount A
   const LT = C.FLIGHT.LAUNCH, launchChoreo = createLaunchChoreo();
   const launchFx = safe('launch fx', () => createFX(ctx, {
-    choreo: launchChoreo, T: LT, engineY: C.BOOSTER.engineY, plumeMax: 125, haze: 2.4, light: fx.light, pad: { from: LT.IGNITE, to: LT.LIFTOFF + 7, power: 2.1 },
+    choreo: launchChoreo, T: LT, engineY: C.BOOSTER.engineY, plumeMax: 125, gas, id: 'launch', light: fx.light,
   }), { world: grp(), createPlume: stubPlume, update() {}, hide() {} });
   if (launchFx.world.userData) launchFx.world.userData.engineLightPeak = 4.5e4;
-  const launchPlumes = safe('launch plume', () => {
-    const list = [[jetPlume(launchFx, booster.engineAnchors, 0.5), 0]];
-    for (let k = 0; booster.midAnchors && k < 4; k++) list.push([jetPlume(launchFx, ringOf3(booster.midAnchors, k), k < 3 ? 0.22 : 0.08), 1]);
-    for (let k = 0; booster.outerAnchors && k < 7; k++) list.push([jetPlume(launchFx, ringOf3(booster.outerAnchors, k), k < 6 ? 0.2 : 0.13), 2]);
-    return list;
-  }, []);
-
   // chapters 2 and 4: far above the site (47_space.js)
   const space = safe('space', () => createSpace(ctx), { world: grp(), update() {} });
   const noFlame = { group: grp(), set() {} };
-  const vacBooster = safe('vacuum plume', () => createVacuumPlume(ctx, 4.6, 190, [0.75, 0.62, 1.1]), noFlame);
-  const vacShip = safe('vacuum plume', () => createVacuumPlume(ctx, 3.6, 150, [0.55, 0.62, 1.2]), noFlame);
-  const vacOne = safe('vacuum plume', () => createVacuumPlume(ctx, 0.75, 90, [0.6, 0.65, 1.2]), noFlame);
-  vacBooster.group.position.y = C.BOOSTER.engineY; booster.group.add(vacBooster.group);
-  vacShip.group.position.y = C.SHIP.engineY; ship.group.add(vacShip.group);
-  vacOne.group.position.copy(ship.engineAnchors[0]); ship.group.add(vacOne.group);
+  const vacuumJet = (field, group, at) => safe('vacuum jet', () => { const j = gas.jets({ anchors: [at], fields: [field], look: LOOK_FEW }); group.add(j.mesh); return j; }, noFlame);
+  const vacBooster = vacuumJet('space_three', booster.group, onAxis[0]), vacShip = vacuumJet('space_three', ship.group, new THREE.Vector3(0, C.SHIP.engineY, 0)), vacOne = vacuumJet('space_one', ship.group, ship.engineAnchors[0]);
   const plasma = safe('plasma', () => createPlasma(ctx), noFlame), payload = safe('payload', () => createPayload(ctx), noFlame);
   ship.group.add(plasma.group, payload.group);
 
-  // image-based light: the sky dome, captured once
-  try {
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envScene = new THREE.Scene();
-    sky.mesh.position.set(0, 0, 0);
-    envScene.add(sky.mesh);
-    scene.environment = pmrem.fromScene(envScene, 0, 0.5, 5000).texture;
-    pmrem.dispose();
-  } catch (e) { console.error('[cine] environment light failed:', e); problems.push('environment'); }
+  // image-based light: the sky dome, captured once for each position of the sun; the sun itself is left to the directional light
+  const envs = {};
+  function captureSky(id) {
+    if (envs[id] !== undefined) return envs[id];
+    envs[id] = null;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene(), back = sky.mesh.parent;
+      sky.mesh.position.set(0, 0, 0); sky.mesh.visible = true; if (sky.setDisc) sky.setDisc(false);
+      envScene.add(sky.mesh);
+      envs[id] = pmrem.fromScene(envScene, 0, 0.5, 5000).texture;
+      if (sky.setDisc) sky.setDisc(true);
+      if (back) back.add(sky.mesh);
+      pmrem.dispose();
+    } catch (e) { console.error('[cine] environment light failed:', e); problems.push('environment'); }
+    return envs[id];
+  }
+  // where the sun stands in a chapter, and which tower its shadows are drawn around
+  let litFor = '';
+  function lightFor(id) {
+    if (litFor === id) return;
+    litFor = id;
+    ctx.light.sunDir.fromArray(C.SUN[id] || C.SUN.space).normalize();
+    if (sky.setClouds) sky.setClouds(id === 'launch' ? 0.15 : 1);
+    const at = id === 'booster' ? C.TOWER_B : C.TOWER_A;
+    sun.target.position.set(at.x + 13, 70, at.z);
+    sun.position.copy(ctx.light.sunDir).multiplyScalar(900).add(sun.target.position);
+    scene.environment = captureSky(C.SUN[id] ? id : 'launch');
+  }
+  lightFor('ship');
 
   scene.add(sky.mesh, space.world, ground.group, site.group, ship.group, fx.world, booster.group, boosterFx.world, launchFx.world);
+  for (const g of [site.group, ship.group, booster.group]) g.traverse((o) => {
+    if (o.isMesh && o.material && o.material.isMeshStandardMaterial && !o.material.transparent) o.castShadow = o.receiveShadow = true;
+  });
   space.world.visible = false;
   ship.group.add(plume.group);
 
@@ -166,7 +187,7 @@ async function boot() {
   const km = (v) => (v / 1000).toFixed(v < 1e5 ? 1 : 0) + ' km', kms = (v) => (v < 1000 ? Math.round(v) + ' m/s' : (v / 1000).toFixed(2) + ' km/s');
   const deg = (v) => Math.round(v / DEG) + '°';
   const LA = launchChoreo.assumed, LP = launchChoreo.published;
-  const chapter = (id, choreo, cameras, T, rest) => ({ id, choreo, T, cams: cameras ? createCameras(ctx, choreo, cameras) : cams, pose: cameras ? choreo.newPose() : pose, end: choreo.duration, clock: choreo.clock, ...rest });
+  const chapter = (id, choreo, cameras, T, rest) => ({ id, choreo, T, cams: cameras ? createCameras(ctx, choreo, cameras) : cams, pose: cameras ? choreo.newPose() : pose, end: choreo.duration, clock: chapterClock(id, choreo), ...rest });
   const CH = {
     launch: chapter('launch', launchChoreo, LAUNCH_CAMERAS, LT, {
       sub: '1장 · 1번 타워에서 발사, 속도는 계산값', glyph: G_STACK,
@@ -175,10 +196,10 @@ async function boot() {
         ignition: ['점화', '부스터 엔진 서른세 기가 가운데부터 켜집니다.'],
         liftoff: ['이륙', '벌린 두 팔 사이로 타워를 벗어납니다.'],
         climb: ['상승', '바다 쪽으로 조금씩 기울입니다.'],
-        away: ['구름 속으로', '58초쯤 공기 압력이 가장 큰 구간을 지납니다.'],
+        away: ['바다 위로', '58초쯤 공기 압력이 가장 큰 구간을 지납니다.'],
       },
       panel: {
-        steps: [[0, '발사 준비', '33기 점화 전'], [LT.IGNITE, '점화', '가운데 3기, 안쪽 10기, 바깥 20기'], [LT.LIFTOFF, '이륙', '33기 모두 연소'], [16, '기울이기', '바다 쪽으로'], [29, '구름 속으로', '고도 1.5 km 위']],
+        steps: [[0, '발사 준비', '33기 점화 전'], [LT.IGNITE, '점화', '가운데 3기, 안쪽 10기, 바깥 20기'], [LT.LIFTOFF, '이륙', '33기 모두 연소'], [16, '기울이기', '바다 쪽으로'], [29, '바다 위로', '고도 1.5 km 위']],
         rows: [['고도 (노즐 끝)', (p) => (p.altitude < 1000 ? Math.round(p.altitude) + ' m' : km(p.altitude))], ['속도', (p) => kms(p.speed)], ['기울기 (수직 기준)', (p) => (90 - p.angle / DEG).toFixed(1) + '°'],
           ['엔진', (p) => p.lit + '기'], ['질량', (p) => Math.round(launchChoreo.massAt(p.t) / 1000).toLocaleString() + ' t'], ['추력 대 무게', (p) => (p.lit < 33 ? '–' : (LP.thrust / 9.81 / launchChoreo.massAt(p.t)).toFixed(2))]],
         note: '속도와 고도는 공개된 추력 8,240 tf와 추진제 3,650 + 1,600 t으로 계산했습니다. 빈 무게와 화물 ' + LA.dry / 1000 + ' t, 비추력 ' + LA.isp + '초, 항력 계수 ' + LA.cd + '는 가정값이고, 기울이는 각도는 정해 둔 것입니다.',
@@ -204,8 +225,8 @@ async function boot() {
       sub: '3장 · 2번 타워의 부스터 포획, 움직임은 연출값', glyph: G_BOOSTER, card: ['이륙 6분 뒤', '부스터가 발사장으로 돌아옵니다. 이번에는 2번 타워입니다.'],
       captions: {
         glide: ['부스터 귀환', '엔진을 끈 채, 그리드 핀 세 장으로 자세를 잡으며 떨어집니다.'],
-        brake: ['착륙 연소', '엔진 열세 기를 켜서 빠르게 속도를 줄입니다.'],
-        approach: ['타워 접근', '가운데 세 기만 남기고, 두 팔 사이로 옮겨 갑니다.'],
+        brake: ['착륙 연소', '엔진 열세 기로 속도를 줄입니다. 곧 가운데 한 기가 꺼지고 열두 기로 계속합니다.'],
+        approach: ['타워 접근', '다섯 기로 줄이고, 두 팔 사이로 옮겨 갑니다.'],
         touch: ['부스터 포획', '그리드 핀 아래의 받침이 2번 타워의 두 팔에 걸립니다.'],
         held: ['첫 번째 포획 완료', '이륙 6분 29초 뒤. 우주선은 아직 올라가는 중입니다.'],
       },
@@ -228,11 +249,10 @@ async function boot() {
     }),
     ship: chapter('ship', choreo, null, C.T, {
       sub: '5장 · 다중 노출 사진 한 장을 3D로 다시 세운 재현 영상', glyph: G_SHIP, card: ['이륙 22시간 31분 뒤', '발사했던 1번 타워로 우주선이 돌아옵니다.'],
-      clock: (t) => 22 * 3600 + 31 * 60 + 51 + t - C.T.IGNITE, captions: null,                       // landing burn at T+22:31:51
+      captions: null,
     }),
   };
-  // the booster hangs on tower B while the ship comes home; its landing burn began at T+6:04
-  CH.booster.clock = (t) => 364 + t - BT.IGNITE;
+  // the booster hangs on tower B while the ship comes home
   const HELD = boosterChoreo.sample(BT.END), ORDER = Object.keys(CH);
   const nextOf = (c, by) => CH[ORDER[clamp(ORDER.indexOf(c.id) + by, 0, ORDER.length - 1)]];
   let ch = CH.ship;
@@ -284,11 +304,14 @@ const jet = { throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }, NO_
     ch.choreo.sample(t, p);
     ctx.uTime.value = t;
 
-    // where it is played: at the site under the overcast, or above the air in plain sunlight
+    // where it is played: at the site under a clear sky, or above the air in plain sunlight
     const high = !!ch.space;
+    lightFor(ch.id);
     sky.mesh.visible = ground.group.visible = site.group.visible = !high; space.world.visible = high;
     ctx.shared.uFogDensity.value = scene.fog.density = high ? 0 : ctx.fog.density;
-    sun.intensity = Math.PI * (high ? 1.5 : 0.46); scene.environmentIntensity = high ? 0.22 : 1;
+    sun.intensity = Math.PI * (high ? 1.5 : SUN); sun.castShadow = !high; scene.environmentIntensity = high ? 0.22 : 1;
+    ctx.shared.uShadowTexel.value.set(1 / sun.shadow.mapSize.x, !high && sun.shadow.map ? 1 : 0);
+    if (sun.shadow.map) ctx.shared.uShadowMap.value = sun.shadow.map.texture; else dirty = true;
 
     const onBooster = ch === CH.booster, flying = !onShip && !onBooster, sp = flying ? p.ship : p;
     const bp = onShip ? HELD : p;                             // the booster stays on tower B once it is there
@@ -305,21 +328,27 @@ const jet = { throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }, NO_
     if (onShip) { plumeParams.gimbal = p.gimbal; plumeParams.time = t; guard('plume', () => plume.set(plumeParams)); }
     guard('booster', () => { booster.setFins(bp.fins || NO_FINS); if (booster.group.visible) booster.setGlow(bp.throttle, bp.mid, bp.outer); });
     guard('booster plume', () => {
-      const jets = (pl, level, startup) => { jet.throttle.fill(level); jet.startup.fill(startup); jet.gimbal = p.gimbal; jet.time = t; pl.set(jet); };
+      if (onBooster) { const few = smoothstep(BT.DOWN, BT.DOWN + 0.5, t); for (let i = 0; i < 2; i++) look[i] = lerp(LOOK_MANY[i], LOOK_FEW[i], few); jet.look = centreParams.look = look; } else jet.look = LOOK_MANY;
       boosterPlumes.forEach((pl, k) => {
         pl.group.visible = onBooster;
         if (!onBooster) return;
-        if (k) { jets(pl, p.mid[k - 1], p.midStartup[k - 1]); return; }
+        if (k) {
+          for (let i = 0; i < 3; i++) { const m = 3 * (k - 1) + i, own = m < 10; jet.throttle[i] = own ? p.mid[m] : 0; jet.startup[i] = own ? p.midStartup[m] : 0; }
+          jet.gimbal = p.gimbal; jet.time = t; pl.set(jet); return;
+        }
         centreParams.throttle = p.throttle; centreParams.startup = p.startup; centreParams.gimbal = p.gimbal; centreParams.time = t; pl.set(centreParams);
       });
-      const lift = ch === CH.launch;
-      launchPlumes.forEach(([pl, ring]) => { pl.group.visible = lift; if (lift) jets(pl, ring === 0 ? p.throttle[0] : ring === 1 ? p.mid[0] : p.outer, 0); });
+      const lift = ch === CH.launch, mean = (l) => l.reduce((a, b) => a + b, 0) / l.length;
+      const burst = (j, on, level, dense) => { bundleSet.throttle[0] = on ? level : 0; bundleSet.gimbal = p.gimbal || 0; bundleSet.time = t; bundleSet.level = dense; j.set(bundleSet); };
+      burst(thirteen, onBooster, onBooster ? Math.max(mean(p.throttle), mean(p.mid)) : 0, look[0]);
+      burst(all33, lift, lift ? p.outer || p.mid[0] : 0, 1);
     });
     guard('space', () => {
       const st = ch === CH.staging, en = ch === CH.entry;
-      vacBooster.set(st ? Math.max(0.22 * p.throttle[0], 0.55 * p.mid[0], p.outer) : 0, t);
-      vacShip.set(st ? p.ship.vac : 0, t);
-      vacOne.set(en ? 1.4 * p.throttle[0] : 0, t);
+      const vac = (j, level) => j.set({ throttle: [level > 0.003 ? 1 : 0], level, time: t, gimbal: 0 });
+      vac(vacBooster, st ? Math.max(0.42 * p.throttle[0], 0.55 * p.mid[0], p.outer) : 0);
+      vac(vacShip, st ? 0.45 * p.ship.throttle[0] + 0.6 * p.ship.vac : 0);
+      vac(vacOne, en ? 1.4 * p.throttle[0] : 0);
       plasma.set(en ? p.ship.plasma : 0, t);
       payload.set(en ? p.deploy : -1);
       if (high) { space.update(camera, p.altitude + camera.position.y, en ? t * 6 : t); fx.light.intensity = 0; }
@@ -399,7 +428,40 @@ const jet = { throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }, NO_
     }
     const camText = camName === 'auto' ? '연출 컷 · ' + (camLabel[lastRig] || '') : (camLabel[camName] || '');
     if (camText !== shownCam) { shownCam = camText; el.camNow.textContent = camText; }
+    paintFlow();
     if (teleOn) paintPanel();
+  }
+
+  // ── the solved air flow beside the two catches ────────────────────────────
+  const flowCv = $('flow'), flowBtn = $('flowBtn'), flowG = flowCv.getContext('2d');
+  const flow = safe('flow', () => createFlowPanel(CFD_FILM), { draw: () => false, ready: () => false, at: () => null, loaded: Promise.resolve() });
+  let flowOn = true;
+  function paintFlow() {
+    const show = flowOn && started && card === 0 && flow.ready(ch.id, t);
+    flowCv.hidden = !show; flowBtn.hidden = !CFD_FILM || !CFD_FILM[ch.id];
+    if (!show) return;
+    const r = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(flowCv.clientWidth * r), h = Math.round(flowCv.clientHeight * r);
+    if (flowCv.width !== w || flowCv.height !== h) { flowCv.width = w; flowCv.height = h; }
+    flowG.clearRect(0, 0, w, h);
+    flow.draw(flowG, ch.id, ch.pose, 0, 0, w, h, { font: getComputedStyle(stage).fontFamily, small: flowCv.clientWidth < 200 });
+  }
+  flow.loaded.then(() => { dirty = true; }); gas.loaded.then(() => { dirty = true; });
+  const setFlow = (v) => { flowOn = !!v; flowBtn.setAttribute('aria-pressed', String(flowOn)); paintFlow(); };
+  flowBtn.addEventListener('click', () => { setFlow(!flowOn); wake(); });
+
+  // ── every number, for every chapter ───────────────────────────────────────
+  const telemetry = {};
+  const dataOf = (id) => telemetry[id] || (telemetry[id] = createTelemetry(id, CH[id].choreo, CH[id].clock, CFD_FILM));
+  const download = (name, text, type) => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([text], { type })); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
+  const allData = () => JSON.stringify({ note: '연출 시뮬레이터의 값이며 실제 비행 기록이 아닙니다.', fps: 30, mass: MASS, columns: Object.fromEntries(ORDER.map((id) => [id, dataOf(id).columns])),
+    rows: Object.fromEntries(ORDER.map((id) => [id, dataOf(id).rows(30).map((r) => dataOf(id).columns.map((c) => (typeof r[c.key] === 'number' ? Number(r[c.key].toPrecision(7)) : r[c.key])))])),
+    gas: GAS_FILM && GAS_FILM.csv,
+    cfd: CFD_FILM && Object.fromEntries(Object.entries(CFD_FILM).map(([id, s]) => [id, s.states])) });
+  for (const [label, name, make, type] of [['모든 장 (JSON)', 'starship-flight16-all.json', allData, 'application/json'],
+    ...[['launch', '발사'], ['staging', '단 분리'], ['booster', '1단 포획'], ['entry', '궤도·재진입'], ['ship', '2단 포획']].map(([id, n]) => [n + ' (CSV)', 'starship-flight16-' + id + '.csv', () => '\ufeff' + dataOf(id).csv(30), 'text/csv']),
+    ...Object.entries(GAS_FILM ? GAS_FILM.csv : {}).map(([k, text]) => [{ jets: '불꽃·오일러', smoke_launch: '발사 연기·LBM', smoke_booster: '1단 연기·LBM', smoke_ship: '2단 연기·LBM' }[k] + ' (CSV)', 'starship-flight16-gas-' + k + '.csv', () => '\ufeff' + text, 'text/csv'])]) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'text-btn'; b.textContent = label;
+    b.addEventListener('click', () => download(name, make(), type)); $('downloads').appendChild(b);
   }
 
   // ── instrument panel ──────────────────────────────────────────────────────
@@ -486,7 +548,7 @@ const jet = { throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }, NO_
         { t: on[1], name: '엔진 2 · 3 점화', why: '고도 ' + ignAlt + ' m · ' + T.ENGINE_STAGGER + '초 간격' },
         { t: on[0], name: '엔진 1 점화 · 3기 연소', why: '한 쌍 다음에 혼자 있는 엔진' },
         { t: off[0], name: '엔진 1 정지 · 2기 연소', why: '첫 점화 ' + T.SINGLE_OFF + '초 뒤 (중계 표시등)' },
-        { t: off[1], name: '엔진 2 정지 · 1기 연소', why: '접촉 뒤 하중이 팔로 넘어감' },
+        { t: off[1], name: '엔진 2 정지 · 1기 연소', why: '첫 점화 ' + T.PAIR_OFF + '초 뒤 · 마지막 하강은 한 기로' },
         { t: off[2], name: '모두 정지', why: '팔에 실린 뒤' },
       ],
       tower: [
@@ -1036,9 +1098,9 @@ const jet = { throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }, NO_
     cams.list.forEach((c, i) => {
       const [label, hint] = (ch.space && HIGH_NAMES[c.id]) || [c.label, c.hint], b = $('cam-' + c.id);
       camLabel[c.id] = label; b.textContent = label; b.title = hint + ' (' + (i + 1) + ')';
-      b.hidden = !!ch.space && c.id === 'photo';
+      b.hidden = !!ch.space && (c.id === 'photo' || c.id === 'arms');
     });
-    if (ch.space && camName === 'photo') setCam('auto');
+    if (ch.space && (camName === 'photo' || camName === 'arms')) setCam('auto');
   }
   function enterFree() {
     if (camName === 'free') return;
@@ -1189,7 +1251,8 @@ const jet = { throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }, NO_
     else if (k === 'Home') seek(0);
     else if (k === 'End') { setPlaying(false); seek(ch.end); }
     else if (k === '[' || k === ']') setChapter(nextOf(ch, k === '[' ? -1 : 1).id, 0);
-    else if (k >= '1' && k <= '9') { const c = cams.list[Number(k) - 1]; if (c && !(ch.space && c.id === 'photo')) setCam(c.id); }
+    else if (k >= '0' && k <= '9') { const c = cams.list[(Number(k) + 9) % 10], b = c && $('cam-' + c.id); if (b && !b.hidden) setCam(c.id); }
+    else if (k === 'c' || k === 'C') setFlow(!flowOn);
     else if (k === 'g' || k === 'G') { if (ch === CH.ship) cycleGhosts(); }
     else if (k === 't' || k === 'T') setTele(!teleOn);
     else if (k === 'm' || k === 'M') setSound(el.sound.getAttribute('aria-pressed') !== 'true');
@@ -1257,6 +1320,7 @@ const jet = { throttle: [0, 0, 0], startup: [0, 0, 0], gimbal: 0, time: 0 }, NO_
   // ── hooks for testing and for live updates of the published page ──────────
   window.__cine = {
     seek(v) { seek(v); hud(true); }, play() { setPlaying(true); }, pause() { setPlaying(false); },
+    drawFlow: (g, x, y, w, h, o) => flow.draw(g, ch.id, ch.pose, x, y, w, h, o), flowLoaded: Promise.all([flow.loaded, gas.loaded]), data: (id) => dataOf(id), setFlow,
     setCam, setGhosts, setFrame, setTele, setSpeed(v) { speed = v; },
     setChapter(id, at) { setChapter(id, at); hud(true); },    // 'launch', 'staging', 'booster', 'entry' or 'ship' (up when the page opens)
     renderNow() { black = 0; render(); hud(true); },        // draw immediately, without waiting for the next animation frame

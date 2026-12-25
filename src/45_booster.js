@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // 45_booster.js — the booster model (pure drawing; all motion comes from the host).
 //
-//   createBooster(ctx) -> { group, setFins(three angles), setGlow(centre3, midGroups4),
+//   createBooster(ctx) -> { group, setFins(three angles), setGlow(centre3, middle10, outerLevel),
 //                           engineAnchors, midAnchors, nozzleRadius }
 //
 // Local frame, as for the ship: origin at mid-length, +Y up the hull, engines at
@@ -217,12 +217,12 @@ function createBooster(ctx) {
     group, engineAnchors, midAnchors, outerAnchors: outer, nozzleRadius: NOZZLE_R,
     setFins(a) { for (let i = 0; i < 3; i++) fins[i].rotation.z = a[i]; },
     setGlow(centre, mid, outerLevel) {
-      let changed = false;
+      let changed = false; const k = outerLevel ? 0.2 : 1;                        // 33 throats side by side would bloom into one white disc
       for (let i = 0; i < all.length; i++) {
-        const v = i < 3 ? centre[i] : i < 13 ? mid[Math.floor((i - 3) / 3)] : outerLevel || 0;
+        const v = k * (i < 3 ? centre[i] : i < 13 ? mid[i - 3] : outerLevel || 0);
         if (Math.abs(v - GLOW[i]) < 0.002) continue;
         GLOW[i] = v; changed = true;
-        discs.setColorAt(i, hot.setRGB(18 * v + 0.01, 9.5 * v + 0.01, 5.5 * v + 0.01));
+        discs.setColorAt(i, hot.setRGB(18 * v + 0.01, (outerLevel ? 12.5 : 9.5) * v + 0.01, 5.5 * v + 0.01));
       }
       if (changed) discs.instanceColor.needsUpdate = true;
     },
